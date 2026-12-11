@@ -17,7 +17,7 @@
 - Read a file ONCE, do not re-read the same file multiple times
 
 ## Local Test Environment (Docker, works on macOS)
-`dev/env.sh up` starts HA (pinned to the CI release) + mock routers, onboarded and
+`dev/env.sh up` starts HA (latest stable; `HA_VERSION=2026.10.4` to pin) + mock routers, onboarded and
 configured; `dev/env.sh up --real <ip>` uses real routers. Token for E2E tests is in
 `dev/.state/token`. Details: `dev/README.md`.
 

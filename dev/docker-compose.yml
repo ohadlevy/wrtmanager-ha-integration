@@ -4,7 +4,7 @@ name: wrtmanager-dev
 
 # The HA image already ships Python and aiohttp, so the mock routers and the
 # setup job reuse it: one image to download, nothing to build.
-x-ha-image: &ha-image ${HA_IMAGE:-ghcr.io/home-assistant/home-assistant}:${HA_VERSION:-2026.10.4}
+x-ha-image: &ha-image ${HA_IMAGE:-ghcr.io/home-assistant/home-assistant}:${HA_VERSION:-stable}
 x-python: &python
   image: *ha-image
   entrypoint: ["python3"]

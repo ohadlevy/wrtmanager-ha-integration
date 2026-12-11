@@ -107,12 +107,13 @@ def test_compose_setup_reaches_ha_and_mocks(compose):
     assert setup_cmd[setup_cmd.index("--mock-port-file") + 1] == "/state/routers.json"
 
 
-def test_ha_version_matches_ci_pin(compose):
-    """The dev HA defaults to the release CI tests against."""
-    import homeassistant.const
-
+def test_ha_version_defaults_to_stable_and_is_overridable(compose):
+    """Dev HA tracks the latest stable release; HA_VERSION pins another one."""
     image = compose["services"]["homeassistant"]["image"]
-    assert image.endswith(f":${{HA_VERSION:-{homeassistant.const.__version__}}}")
+    assert image.endswith(":${HA_VERSION:-stable}")
+    # The mock routers and setup job run on the same image.
+    assert compose["services"]["routers"]["image"] == image
+    assert compose["services"]["setup"]["image"] == image
 
 
 def test_env_sh_is_valid_bash():

@@ -1,13 +1,16 @@
 # Local test environment
 
-One command brings up a real Home Assistant (the official container, pinned to
-the release CI tests against) with this repo's `custom_components/wrtmanager`
+One command brings up a real Home Assistant (the official container, latest
+stable release by default) with this repo's `custom_components/wrtmanager`
 mounted in, plus a set of mock OpenWrt routers. It is already onboarded, the
 integration is configured, and a dashboard with every WrtManager card is
 created.
 
-Requires Docker (Docker Desktop on macOS works). Nothing else is installed on
-your machine: the mock routers and the setup job run in the HA image too.
+Requires Docker or Podman (Docker Desktop and Podman Desktop on macOS both
+work). Podman is used automatically when Docker isn't installed; it needs a
+Compose provider, which Podman Desktop offers to install (`podman compose
+version` should work). Nothing else is installed on your machine: the mock
+routers and the setup job run in the HA image too.
 
 ```bash
 dev/env.sh up          # HA + mock routers, ready in ~15s once the image is pulled
@@ -20,6 +23,7 @@ Open <http://localhost:8123> and log in as `wrt` / `wrt-test-123`.
 | `dev/env.sh up` | Start HA + mock routers (safe to re-run) |
 | `dev/env.sh up --real 192.168.1.1[,192.168.1.2]` | Start HA against real routers instead of mocks |
 | `dev/env.sh restart` | Restart HA to load your code changes |
+| `dev/env.sh update` | Pull the newest image for `HA_VERSION` (e.g. a new stable) and restart on it |
 | `dev/env.sh logs [homeassistant\|routers\|setup]` | Follow logs |
 | `dev/env.sh status` | Containers, URL, token |
 | `dev/env.sh down` | Stop (HA state is kept in `dev/.state/`) |
@@ -30,11 +34,11 @@ Settings (environment variables):
 | Variable | Default | Use |
 |---|---|---|
 | `HA_PORT` | `8123` | Port on your machine (also `up --port`) |
-| `HA_VERSION` | `2026.10.4` | HA release to test, e.g. `stable` or `2026.11.0` |
+| `HA_VERSION` | `stable` | HA release to test, e.g. `2026.10.4` (what CI's unit tests use) or `beta` |
 | `HA_IMAGE` | `ghcr.io/home-assistant/home-assistant` | Or `homeassistant/home-assistant` (Docker Hub) |
 | `SCENARIO` | `scenarios/default.json` | Mock scenario, relative to `dev/` (also `up --scenario`) |
 | `ROUTER_USERNAME` / `ROUTER_PASSWORD` | `hass` / prompt | Credentials for `--real` |
-| `COMPOSE` | `docker compose` | e.g. `podman compose` |
+| `COMPOSE` | `docker compose`, else `podman compose` | Force one, e.g. `COMPOSE="podman compose"` |
 | `COMPOSE_PROJECT_NAME` | `wrtmanager-dev` | Set it (and `HA_PORT`) to run a second copy, e.g. from a git worktree |
 
 ## Mock routers

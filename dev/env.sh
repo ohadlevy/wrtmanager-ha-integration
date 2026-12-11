@@ -4,6 +4,7 @@
 #   dev/env.sh up                      HA + 3 mock OpenWrt routers
 #   dev/env.sh up --real 192.168.1.1   HA + your real router(s), no mocks
 #   dev/env.sh restart                 restart HA to load code changes
+#   dev/env.sh update                  pull the newest HA image and restart on it
 #   dev/env.sh logs [service]          follow logs (default: homeassistant)
 #   dev/env.sh status                  URL, login, token, containers
 #   dev/env.sh down                    stop everything (state kept)
@@ -15,15 +16,27 @@
 #   --port PORT      HA port on this machine (default 8123, or HA_PORT)
 #   --scenario FILE  mock scenario, relative to dev/ (default scenarios/default.json)
 #
-# Works with Docker Desktop on macOS and with Docker or Podman on Linux
-# (set COMPOSE="podman compose" for Podman). Bash 3.2 compatible.
+# Works with Docker Desktop or Podman Desktop on macOS, and Docker or Podman
+# on Linux. Podman is used when Docker isn't installed (or set
+# COMPOSE="podman compose"). Bash 3.2 compatible.
 
 set -euo pipefail
 
 DEV_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STATE_DIR="$DEV_DIR/.state"
 COMPOSE_FILE="$DEV_DIR/docker-compose.yml"
-read -r -a COMPOSE_CMD <<< "${COMPOSE:-docker compose}"
+# Docker, or Podman (e.g. Podman Desktop on macOS) when Docker isn't installed.
+if [[ -z "${COMPOSE:-}" ]]; then
+    if command -v docker >/dev/null 2>&1; then
+        COMPOSE="docker compose"
+    elif command -v podman >/dev/null 2>&1; then
+        COMPOSE="podman compose"
+    else
+        echo "Docker or Podman is required." >&2
+        exit 1
+    fi
+fi
+read -r -a COMPOSE_CMD <<< "$COMPOSE"
 
 export HA_PORT="${HA_PORT:-8123}"
 
@@ -35,7 +48,7 @@ compose() {
 }
 
 usage() {
-    sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
@@ -119,6 +132,12 @@ cmd_restart() {
     echo "Home Assistant restarting; it is ready again in about 20 seconds."
 }
 
+cmd_update() {
+    compose pull homeassistant
+    compose up -d homeassistant
+    echo "Home Assistant is restarting on the new image."
+}
+
 cmd_logs() {
     compose logs -f --tail 200 "${1:-homeassistant}"
 }
@@ -148,6 +167,7 @@ shift
 case "$command" in
     up) cmd_up "$@" ;;
     restart) cmd_restart ;;
+    update) cmd_update ;;
     logs) cmd_logs "$@" ;;
     status) cmd_status ;;
     down) cmd_down ;;
