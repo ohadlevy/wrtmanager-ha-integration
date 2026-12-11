@@ -52,14 +52,10 @@ services:
 
   # Onboards HA (user wrt / wrt-test-123), adds the integration with every
   # router, creates the dashboard, and writes an API token to .state/token.
+  # It waits for HA and the mock port file itself, so it has no depends_on
+  # (older Compose versions reject optional dependencies).
   setup:
     <<: *python
-    depends_on:
-      homeassistant:
-        condition: service_healthy
-      routers:
-        condition: service_started
-        required: false
     environment:
       ROUTER_HOSTS: ${ROUTER_HOSTS:-}
       ROUTER_USERNAME: ${ROUTER_USERNAME:-}

@@ -91,9 +91,9 @@ cmd_up() {
 
     mkdir -p "$STATE_DIR/ha-config"
 
-    local services="homeassistant routers setup"
+    local services="homeassistant routers"
     if [[ -n "$real_hosts" ]]; then
-        services="homeassistant setup"
+        services="homeassistant"
         export ROUTER_HOSTS="$real_hosts"
         export ROUTER_USERNAME="${ROUTER_USERNAME:-hass}"
         if [[ -z "${ROUTER_PASSWORD:-}" ]]; then
@@ -114,13 +114,12 @@ cmd_up() {
     if [[ -z "$real_hosts" && ! -f "$STATE_DIR/routers.json" ]]; then
         compose up -d --force-recreate routers
     fi
-    echo "Waiting for setup (onboarding + integration + dashboard)..."
-    compose wait setup >/dev/null 2>&1 || true
-    local status
-    status="$(compose ps -a --format '{{.ExitCode}}' setup 2>/dev/null || true)"
-    if [[ "$status" != "0" ]]; then
+    # Run the one-shot setup in the foreground: its exit code is reliable on
+    # every Compose provider (docker compose, docker-compose, podman compose).
+    echo "Setting up HA (onboarding + integration + dashboard)..."
+    if ! compose run --rm --no-deps setup > "$STATE_DIR/setup.log" 2>&1; then
         echo "Setup failed. Its log:" >&2
-        compose logs --no-log-prefix setup >&2 || true
+        cat "$STATE_DIR/setup.log" >&2
         exit 1
     fi
     echo "$mode" > "$STATE_DIR/mode"

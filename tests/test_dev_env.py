@@ -94,7 +94,9 @@ def test_compose_mock_routers_are_optional(compose):
     assert services["routers"]["profiles"] == ["mock"]
     assert "profiles" not in services["homeassistant"]
     assert "profiles" not in services["setup"]
-    assert services["setup"]["depends_on"]["routers"]["required"] is False
+    # `depends_on: {required: false}` breaks Compose < 2.20 (e.g. Podman
+    # Desktop's bundled provider); setup waits for HA and the mocks itself.
+    assert "depends_on" not in services["setup"]
 
 
 def test_compose_setup_reaches_ha_and_mocks(compose):
