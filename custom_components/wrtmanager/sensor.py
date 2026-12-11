@@ -502,10 +502,15 @@ class WrtManagerDeviceCountSensor(WrtManagerSensorBase):
 
     @property
     def extra_state_attributes(self) -> Dict[str, Any]:
-        """Return device breakdown by network and device type."""
+        """Return device breakdown by network and device type, plus radio channels."""
+        attributes: Dict[str, Any] = {}
+        radios = ((self.coordinator.data or {}).get("radios") or {}).get(self._router_host)
+        if radios:
+            attributes["radios"] = radios
+
         router_devices = self._get_router_devices()
         if not router_devices:
-            return {}
+            return attributes
 
         # Count devices by network and device type
         network_counts = {}
@@ -522,8 +527,6 @@ class WrtManagerDeviceCountSensor(WrtManagerSensorBase):
             device_type = device.get(ATTR_DEVICE_TYPE, "Unknown Device")
             type_key = device_type.lower().replace(" ", "_").replace("-", "_")
             device_type_counts[type_key] = device_type_counts.get(type_key, 0) + 1
-
-        attributes = {}
 
         # Add network breakdown
         for net_key, count in network_counts.items():
