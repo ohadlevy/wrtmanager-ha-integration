@@ -26,6 +26,7 @@ def _make_hass(is_running=True):
     resources_mock = Mock()
     resources_mock.async_items = Mock(return_value=[])
     resources_mock.async_create_item = AsyncMock()
+    resources_mock.async_update_item = AsyncMock()
     lovelace_mock = Mock()
     lovelace_mock.resources = resources_mock
     mock_hass.data["lovelace"] = lovelace_mock
@@ -175,6 +176,32 @@ async def test_already_registered_resource_is_skipped():
         await async_setup_entry(mock_hass, entry)
 
     mock_hass.data["lovelace"].resources.async_create_item.assert_not_called()
+    mock_hass.data["lovelace"].resources.async_update_item.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_resource_from_older_version_is_updated():
+    """After an upgrade the old ?v= resource is pointed at the new version (cache busting)."""
+    from custom_components.wrtmanager import CARDS_RESOURCE_URL, CARDS_URL
+
+    mock_hass = _make_hass(is_running=True)
+    resources = mock_hass.data["lovelace"].resources
+    resources.async_items = Mock(
+        return_value=[
+            {"id": "other", "type": "module", "url": "/hacsfiles/other-card.js"},
+            {"id": "wrt", "type": "module", "url": f"{CARDS_URL}?v=1.1.0-rc.1"},
+        ]
+    )
+
+    with patch(
+        "custom_components.wrtmanager.WrtManagerCoordinator", return_value=_make_coordinator()
+    ):
+        await async_setup_entry(mock_hass, _make_entry())
+
+    resources.async_create_item.assert_not_called()
+    resources.async_update_item.assert_called_once_with(
+        "wrt", {"res_type": "module", "url": CARDS_RESOURCE_URL}
+    )
 
 
 @pytest.mark.asyncio

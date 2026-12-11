@@ -11,6 +11,8 @@
 #   dev/env.sh venv                    create .venv for unit/E2E tests (Python 3.14)
 #   dev/env.sh e2e [pytest args]       run the E2E tests against this environment
 #   dev/env.sh reset                   stop and delete all HA state
+#   dev/env.sh upgrade-test [TAG]      install release TAG (default: newest tag),
+#                                      upgrade to this checkout, check nothing broke
 #
 # Options for `up`:
 #   --real HOSTS     comma-separated router hosts; prompts for the password
@@ -59,7 +61,7 @@ compose() {
 }
 
 usage() {
-    sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
@@ -218,6 +220,46 @@ cmd_reset() {
     echo "Removed $STATE_DIR"
 }
 
+# Install an older release with the mock routers, then switch HA to this
+# checkout (what a HACS update does) and check entities, devices, the cards'
+# resource and the log. Needs a fresh environment.
+cmd_upgrade_test() {
+    local repo from work version
+    repo="$(cd "$DEV_DIR/.." && pwd)"
+    from="${1:-$(git -C "$repo" tag --sort=-creatordate | head -n 1)}"
+    if [[ -d "$STATE_DIR/ha-config" ]]; then
+        echo "upgrade-test needs a fresh HA: run 'dev/env.sh reset' first." >&2
+        exit 1
+    fi
+    work="$STATE_DIR/upgrade"
+    mkdir -p "$work/src"
+    git -C "$repo" archive "$from" custom_components/wrtmanager | tar -x -C "$work/src"
+    version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' \
+        "$repo/custom_components/wrtmanager/manifest.json")"
+
+    # Mock routers without timed events, so clients stay put across the upgrade
+    check static-scenario "${SCENARIO:-scenarios/default.json}" /state/upgrade/scenario.json
+    export SCENARIO=.state/upgrade/scenario.json
+
+    echo "== Installing $from"
+    export WRTMANAGER_SRC="$work/src/custom_components/wrtmanager"
+    cmd_up
+    check snapshot /state/upgrade/before.json --prepare
+
+    echo "== Upgrading to this checkout ($version)"
+    unset WRTMANAGER_SRC
+    compose up -d homeassistant  # the mount changed, so HA is recreated
+    check snapshot /state/upgrade/after.json
+    compose logs --no-color homeassistant > "$work/ha.log" 2>&1
+    check compare /state/upgrade/before.json /state/upgrade/after.json \
+        --log /state/upgrade/ha.log --version "$version"
+}
+
+# Run dev/upgrade_check.py in the HA image, on the compose network.
+check() {
+    compose run --rm --no-deps --entrypoint python3 setup upgrade_check.py "$@"
+}
+
 [[ $# -lt 1 ]] && usage 1
 command="$1"
 shift
@@ -231,6 +273,7 @@ case "$command" in
     reset) cmd_reset ;;
     venv) cmd_venv ;;
     e2e) cmd_e2e "$@" ;;
+    upgrade-test) cmd_upgrade_test "$@" ;;
     -h|--help|help) usage ;;
     *) echo "Unknown command: $command" >&2; usage 1 ;;
 esac

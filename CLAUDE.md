@@ -24,6 +24,7 @@ dev/env.sh up                        # HA (latest stable) + mock routers, onboar
 dev/env.sh up --real 192.168.1.1,... # real routers instead (reset first when switching)
 dev/env.sh restart                   # reload after code changes
 dev/env.sh e2e                       # E2E tests against it
+dev/env.sh upgrade-test [TAG]        # after reset: install a release, upgrade to this checkout, compare
 dev/env.sh logs | status | down | reset | update
 ```
 - Dashboard: http://localhost:8123/wrt-manager (sidebar "WrtManager"); login wrt / wrt-test-123

@@ -33,6 +33,7 @@ Overview is HA's auto-generated Home panel, not the cards.
 | `dev/env.sh reset` | Stop and delete all HA state |
 | `dev/env.sh venv` | Create `.venv` with the test dependencies (see below) |
 | `dev/env.sh e2e [pytest args]` | Run the E2E tests against the running environment |
+| `dev/env.sh upgrade-test [TAG]` | Install release `TAG` (default: newest tag), upgrade to this checkout, check nothing broke |
 
 Settings (environment variables):
 
@@ -98,6 +99,26 @@ system sensors, which is where most version differences show up.
    and set a root password with `passwd`.
 4. From your Mac: `scripts/setup_openwrt_ha_integration.sh 192.168.1.250`.
 5. `dev/env.sh reset && dev/env.sh up --real 192.168.1.250`.
+
+## Upgrade test
+
+Before a release, check that users upgrading from the last one keep their
+setup:
+
+```bash
+dev/env.sh reset
+dev/env.sh upgrade-test            # from the newest tag; or e.g. upgrade-test v1.0.1
+```
+
+It installs that release with the mock routers (without their timed roaming
+events, so clients stay put), puts each router in an area, then switches HA to
+this checkout the way a HACS update does. It fails if an entity changed its
+entity ID or device, disappeared or is no longer provided (except removals
+listed in `dev/upgrade_check.py`), if a device or its area was lost, if the
+cards' Lovelace resource still points at the old version, or if the log has
+wrtmanager errors. New entities and warnings are listed as notes. Snapshots
+and the log are in `dev/.state/upgrade/`; the environment stays up on this
+checkout, so you can look at it in the browser afterwards.
 
 ## Unit and E2E tests
 

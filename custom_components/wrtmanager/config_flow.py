@@ -248,6 +248,35 @@ def migrate_router_registry(
         entity_registry.async_update_entity(entity.entity_id, new_unique_id=new_unique_id)
 
 
+def remove_router_registry(
+    hass: HomeAssistant, entry: config_entries.ConfigEntry, host: str
+) -> None:
+    """Remove a deleted router's device, its entities and its disconnect buttons.
+
+    The router's system, interface and SSID-interface sensors belong to its
+    device and go with it. Disconnect buttons belong to the client devices and
+    are found by the router's host in their unique ID. Without this they would
+    stay behind as unavailable entities, and the leftover device would block
+    giving another router this host.
+    """
+    device_registry = dr.async_get(hass)
+    entity_registry = er.async_get(hass)
+
+    host_prefix = f"{DOMAIN}_{host.replace('.', '_')}_"
+    for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
+        if (
+            entity.domain == "button"
+            and entity.unique_id.startswith(host_prefix)
+            and entity.unique_id.endswith("_disconnect")
+        ):
+            entity_registry.async_remove(entity.entity_id)
+
+    router_device = _get_router_device(device_registry, host, entry.entry_id)
+    if router_device is not None:
+        # Its entities are removed with it
+        device_registry.async_remove_device(router_device.id)
+
+
 class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for WrtManager."""
 
@@ -310,14 +339,16 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     plural = "s" if router_count > 1 else ""
                     new_title = f"WrtManager ({router_count} router{plural})"
 
-                    # Update and reload the existing entry, then end the flow
-                    # without creating a second (empty) config entry.
-                    return self.async_update_reload_and_abort(
-                        existing_entry,
-                        data=new_data,
-                        title=new_title,
-                        reason="router_added",
+                    # Update the existing entry (its update listener reloads it),
+                    # then end the flow without creating a second (empty) entry.
+                    # async_update_reload_and_abort would reload it a second time,
+                    # which HA reports for entries that have an update listener.
+                    self.hass.config_entries.async_update_entry(
+                        existing_entry, data=new_data, title=new_title
                     )
+                    if not existing_entry.update_listeners:  # entry not set up
+                        self.hass.config_entries.async_schedule_reload(existing_entry.entry_id)
+                    return self.async_abort(reason="router_added")
 
             except CannotConnect:
                 errors["base"] = ERROR_CANNOT_CONNECT
@@ -366,6 +397,10 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             try:
                 # Validate connection and get router info
                 info = await validate_router_connection(self.hass, user_input)
+
+                # Reject a host already added earlier in this flow
+                if any(r[CONF_HOST] == user_input[CONF_HOST] for r in self._routers):
+                    errors["base"] = ERROR_ALREADY_CONFIGURED
 
                 # Check for existing config entries to prevent duplicates
                 for entry in self._async_current_entries():
@@ -791,8 +826,11 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
 
         if user_input is not None:
             if user_input.get("confirm", False):
-                # Remove the router
+                # Remove the router, and its device and entities
                 routers.pop(router_index)
+                remove_router_registry(
+                    self.hass, self.config_entry, router_to_remove[CONF_ROUTER_HOST]
+                )
 
                 # Update the config entry
                 new_data = dict(self.config_entry.data)

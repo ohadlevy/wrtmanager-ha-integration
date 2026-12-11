@@ -15,6 +15,7 @@ from custom_components.wrtmanager.config_flow import (
     InvalidAuth,
     OptionsFlowHandler,
     migrate_router_registry,
+    remove_router_registry,
 )
 from custom_components.wrtmanager.const import (
     CONF_ROUTER_DESCRIPTION,
@@ -312,3 +313,37 @@ async def test_remove_router_confirm_step(hass, entry):
     assert result["type"] == "create_entry"
     assert [r[CONF_HOST] for r in entry.data[CONF_ROUTERS]] == ["192.168.1.1"]
     assert entry.title == "WrtManager (1 router)"
+
+
+async def test_remove_router_deletes_its_device_and_entities(hass, entry):
+    """A removed router leaves no device, sensors or disconnect buttons behind."""
+    router, memory, iface, other_sensor, button, other_button = _register(hass, entry)
+    dev_reg = dr.async_get(hass)
+    ent_reg = er.async_get(hass)
+
+    remove_router_registry(hass, entry, "192.168.1.1")
+    await hass.async_block_till_done()
+
+    assert dev_reg.async_get(router.id) is None
+    for gone in (memory, iface, button):
+        assert ent_reg.async_get(gone.entity_id) is None, gone.entity_id
+    # The other router (192.168.1.2) and its look-alike button host stay
+    assert dev_reg.async_get_device_by_identifier((DOMAIN, "192.168.1.2"), entry.entry_id)
+    assert ent_reg.async_get(other_sensor.entity_id) is not None
+    assert ent_reg.async_get(other_button.entity_id) is not None
+    # The client device stays: it may be seen by other routers
+    assert dev_reg.async_get_device_by_identifier((DOMAIN, "AA:BB:CC:DD:EE:FF"), entry.entry_id)
+
+
+async def test_remove_router_step_cleans_registry(hass, entry):
+    """Confirming removal in the options flow removes the router's device."""
+    router, *_ = _register(hass, entry)
+    flow = _flow(hass, entry)
+    await flow.async_step_select_router_to_remove({"router": "0"})
+
+    with patch.object(hass.config_entries, "async_reload", AsyncMock()):
+        await flow.async_step_confirm_remove_router({"confirm": True})
+    await hass.async_block_till_done()
+
+    assert dr.async_get(hass).async_get(router.id) is None
+    assert [r[CONF_HOST] for r in entry.data[CONF_ROUTERS]] == ["192.168.1.2"]

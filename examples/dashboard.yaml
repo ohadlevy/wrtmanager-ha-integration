@@ -8,7 +8,7 @@ views:
       # WiFi clients grouped by AP (signal, disconnect) + wired clients by network
       - type: custom:network-devices-card
 
-      # Router health: memory, load, temperature, traffic, device count
+      # Router health: memory, load, traffic, device count, radio channels
       - type: custom:router-health-card
 
       # WiFi networks: all SSIDs, frequency bands, security, client counts

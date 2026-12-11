@@ -105,6 +105,25 @@ async def test_add_to_existing_adds_router_without_new_entry(hass, existing_entr
     reload.assert_called_once_with(existing_entry.entry_id)
 
 
+async def test_add_to_existing_leaves_reload_to_update_listener(hass, existing_entry):
+    """A set-up entry reloads through its update listener; no second reload is scheduled."""
+    listener = AsyncMock()
+    existing_entry.add_update_listener(listener)
+    flow = _new_flow(hass)
+
+    with (
+        patch(VALIDATE, AsyncMock(return_value={"use_https": False, "verify_ssl": False})),
+        patch.object(hass.config_entries, "async_schedule_reload") as reload,
+    ):
+        result = await _submit(flow, NEW_ROUTER)
+        await hass.async_block_till_done()
+
+    assert result["reason"] == "router_added"
+    reload.assert_not_called()
+    listener.assert_called_once()
+    assert len(existing_entry.data[CONF_ROUTERS]) == 2
+
+
 async def test_add_to_existing_rejects_duplicate_host(hass, existing_entry):
     flow = _new_flow(hass)
 
@@ -134,3 +153,20 @@ async def test_add_to_existing_without_entry_aborts(hass):
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "no_existing_entry"
+
+
+async def test_first_setup_rejects_same_host_twice(hass):
+    """Adding the same router twice while setting up for the first time is refused."""
+    flow = _new_flow(hass)
+    with patch(VALIDATE, AsyncMock(return_value={"use_https": False, "verify_ssl": False})):
+        result = await flow.async_step_user(NEW_ROUTER)
+        assert result["step_id"] == "add_more"
+        result = await flow.async_step_add_more({"add_more": True})
+        assert result["step_id"] == "user"
+
+        result = await flow.async_step_user({**NEW_ROUTER, CONF_NAME: "Same again"})
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert result["errors"] == {"base": "already_configured"}
+    assert [r[CONF_NAME] for r in flow._routers] == ["AP Garage"]

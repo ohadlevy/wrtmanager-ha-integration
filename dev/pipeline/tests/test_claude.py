@@ -115,12 +115,10 @@ class TestRunClaude:
                 "message": {"content": [{"type": "text", "text": "All done."}]},
             }
         )
-        fake_claude.write_text(
-            f"""#!/bin/bash
+        fake_claude.write_text(f"""#!/bin/bash
 echo '{assistant_json}'
 echo '{result_json}'
-"""
-        )
+""")
         fake_claude.chmod(0o755)
 
         # Prepend to PATH

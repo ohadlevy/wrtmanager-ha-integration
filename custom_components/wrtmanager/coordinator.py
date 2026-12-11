@@ -540,8 +540,9 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
                     host,
                     "wireless_status",
                     logging.WARNING,
-                    "Router %s - wireless status unavailable, SSID monitoring disabled. "
-                    "Check previous logs for specific error codes.",
+                    "Router %s - wireless status unavailable (no network.wireless.status or "
+                    "iwinfo data), SSID monitoring disabled. Enable debug logging for "
+                    "custom_components.wrtmanager to see why.",
                     host,
                 )
             else:

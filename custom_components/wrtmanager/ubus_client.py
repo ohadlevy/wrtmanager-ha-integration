@@ -13,6 +13,26 @@ import aiohttp
 _LOGGER = logging.getLogger(__name__)
 
 
+def _redact_login(response_data: Any) -> Any:
+    """Return a session.login response safe to log.
+
+    The session token is a live credential for the router and the ACL list is
+    long, so debug logs show only that they were there.
+    """
+    try:
+        status, data = response_data["result"]
+    except (KeyError, TypeError, ValueError):
+        return response_data  # an error or unexpected shape carries no session
+    if not isinstance(data, dict):
+        return response_data
+    redacted = {**data}
+    if "ubus_rpc_session" in redacted:
+        redacted["ubus_rpc_session"] = "**REDACTED**"
+    if "acls" in redacted:
+        redacted["acls"] = f"<{len(redacted['acls'])} ACL groups>"
+    return {**response_data, "result": [status, redacted]}
+
+
 class UbusClientError(Exception):
     """Base exception for ubus client."""
 
@@ -94,7 +114,9 @@ class UbusClient:
 
         try:
             response_data = await self._make_request(login_request)
-            _LOGGER.debug("Authentication response for %s: %s", self.host, response_data)
+            _LOGGER.debug(
+                "Authentication response for %s: %s", self.host, _redact_login(response_data)
+            )
 
             result = response_data.get("result", [])
             if not isinstance(result, list) or len(result) == 0:
@@ -172,12 +194,14 @@ class UbusClient:
         method: str,
         params: Dict[str, Any],
         probe: bool = False,
+        quiet_status: tuple[int, ...] = (),
     ) -> Optional[Dict[str, Any]]:
         """Make a ubus call and return the result.
 
         With probe=True the call checks whether the router offers something
         (e.g. a DHCP server), so a refusal is an answer, not a fault: it is
-        logged at DEBUG instead of WARNING.
+        logged at DEBUG instead of WARNING. quiet_status does the same for just
+        the given ubus status codes.
         """
         request_data = {
             "jsonrpc": "2.0",
@@ -195,9 +219,9 @@ class UbusClient:
                 if status_code == 0:
                     self._clear_failures(service, method)
                     return result[1]  # Return the data part
-                elif probe:
+                elif probe or status_code in quiet_status:
                     _LOGGER.debug(
-                        "ubus call %s.%s on %s returned status %s (probe)",
+                        "ubus call %s.%s on %s returned status %s (expected)",
                         service,
                         method,
                         self.host,
@@ -237,9 +261,9 @@ class UbusClient:
                         method,
                     )
                     return None
-                elif probe:
+                elif probe or error_code in quiet_status:
                     _LOGGER.debug(
-                        "ubus call %s.%s on %s returned error code %s (probe)",
+                        "ubus call %s.%s on %s returned error code %s (expected)",
                         service,
                         method,
                         self.host,
@@ -446,8 +470,15 @@ class UbusClient:
         return result if result else None
 
     async def get_wireless_status(self, session_id: str) -> Optional[Dict[str, Any]]:
-        """Get wireless interface status."""
-        result = await self.call_ubus(session_id, "network.wireless", "status", {})
+        """Get wireless interface status.
+
+        OpenWrt 25.12+ always refuses it over HTTP with status 2 (Invalid argument);
+        that is expected, so it is logged at DEBUG and the coordinator falls back to
+        iwinfo, reporting only if that fails too. Other failures still warn.
+        """
+        result = await self.call_ubus(
+            session_id, "network.wireless", "status", {}, quiet_status=(2,)
+        )
         return result if result else None
 
     async def get_system_board(self, session_id: str) -> Optional[Dict[str, Any]]:
