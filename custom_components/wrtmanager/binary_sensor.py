@@ -422,11 +422,20 @@ class WrtGlobalSSIDBinarySensor(CoordinatorEntity, BinarySensorEntity):
                     if iface:
                         ssid_interface_set.add((instance["router_host"], iface))
 
-        connected_devices = sum(
-            1
-            for d in self.coordinator.data.get("devices", [])
-            if (d.get(ATTR_ROUTER, ""), d.get(ATTR_INTERFACE, "")) in ssid_interface_set
-        )
+        # Per-router counts let the Router Health card show each router's own
+        # clients; connected_devices stays the total across all routers
+        router_names = {
+            instance["router_host"]: instance["router_name"]
+            for instance in current_ssid_group["ssid_instances"]
+        }
+        devices_per_router = {
+            router_names[host]: 0 for host, _iface in ssid_interface_set if host in router_names
+        }
+        for d in self.coordinator.data.get("devices", []):
+            host = d.get(ATTR_ROUTER, "")
+            if (host, d.get(ATTR_INTERFACE, "")) in ssid_interface_set and host in router_names:
+                devices_per_router[router_names[host]] += 1
+        connected_devices = sum(devices_per_router.values())
 
         attributes = {
             "ssid_name": self._ssid_name,
@@ -442,6 +451,7 @@ class WrtGlobalSSIDBinarySensor(CoordinatorEntity, BinarySensorEntity):
                 else ["No areas assigned"]
             ),
             "connected_devices": connected_devices,
+            "devices_per_router": devices_per_router,
         }
 
         # Get common configuration from first available instance

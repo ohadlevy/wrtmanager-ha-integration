@@ -166,9 +166,19 @@ class UbusClient:
             raise UbusAuthenticationError(f"Authentication failed: {ex}") from ex
 
     async def call_ubus(
-        self, session_id: str, service: str, method: str, params: Dict[str, Any]
+        self,
+        session_id: str,
+        service: str,
+        method: str,
+        params: Dict[str, Any],
+        probe: bool = False,
     ) -> Optional[Dict[str, Any]]:
-        """Make a ubus call and return the result."""
+        """Make a ubus call and return the result.
+
+        With probe=True the call checks whether the router offers something
+        (e.g. a DHCP server), so a refusal is an answer, not a fault: it is
+        logged at DEBUG instead of WARNING.
+        """
         request_data = {
             "jsonrpc": "2.0",
             "id": secrets.randbelow(900) + 100,
@@ -185,6 +195,15 @@ class UbusClient:
                 if status_code == 0:
                     self._clear_failures(service, method)
                     return result[1]  # Return the data part
+                elif probe:
+                    _LOGGER.debug(
+                        "ubus call %s.%s on %s returned status %s (probe)",
+                        service,
+                        method,
+                        self.host,
+                        status_code,
+                    )
+                    return None
                 else:
                     self._log_failure(
                         service,
@@ -218,6 +237,15 @@ class UbusClient:
                         method,
                     )
                     return None
+                elif probe:
+                    _LOGGER.debug(
+                        "ubus call %s.%s on %s returned error code %s (probe)",
+                        service,
+                        method,
+                        self.host,
+                        error_code,
+                    )
+                    return None
                 else:
                     self._log_failure(
                         service,
@@ -242,6 +270,16 @@ class UbusClient:
                     _LOGGER.debug(
                         "ubus object/method not available: %s",
                         error_message,
+                    )
+                    return None
+                elif error_code == -32002 and probe:
+                    # The setup script grants luci-rpc only on routers that serve DHCP,
+                    # so access denied here just means "not a DHCP server"
+                    _LOGGER.debug(
+                        "ubus call %s.%s access denied on %s (probe, not an error)",
+                        service,
+                        method,
+                        self.host,
                     )
                     return None
                 elif error_code == -32002:
@@ -284,11 +322,19 @@ class UbusClient:
         result = await self.call_ubus(session_id, "iwinfo", "info", {"device": device})
         return result if result else None
 
-    async def get_dhcp_leases(self, session_id: str) -> Optional[Dict[str, Any]]:
-        """Get DHCP lease information using best available method."""
+    async def get_dhcp_leases(
+        self, session_id: str, probe: bool = False
+    ) -> Optional[Dict[str, Any]]:
+        """Get DHCP lease information using best available method.
+
+        probe=True when we don't yet know the router serves DHCP: failures are
+        then expected and logged at DEBUG.
+        """
         # First try luci-rpc method (more reliable when available)
         _LOGGER.debug("Trying luci-rpc.getDHCPLeases on %s", self.host)
-        result = await self.call_ubus(session_id, "luci-rpc", "getDHCPLeases", {"family": 4})
+        result = await self.call_ubus(
+            session_id, "luci-rpc", "getDHCPLeases", {"family": 4}, probe=probe
+        )
 
         if result and "dhcp_leases" in result:
             _LOGGER.debug(
@@ -300,7 +346,7 @@ class UbusClient:
 
         # Fallback to standard dhcp method
         _LOGGER.debug("luci-rpc failed, trying dhcp.ipv4leases on %s", self.host)
-        fallback_result = await self.call_ubus(session_id, "dhcp", "ipv4leases", {})
+        fallback_result = await self.call_ubus(session_id, "dhcp", "ipv4leases", {}, probe=probe)
 
         if fallback_result and "device" in fallback_result:
             _LOGGER.debug("Successfully got DHCP leases via dhcp.ipv4leases from %s", self.host)
@@ -309,10 +355,14 @@ class UbusClient:
         _LOGGER.debug("No DHCP lease data available from %s", self.host)
         return None
 
-    async def get_static_dhcp_hosts(self, session_id: str) -> Optional[Dict[str, Any]]:
+    async def get_static_dhcp_hosts(
+        self, session_id: str, probe: bool = False
+    ) -> Optional[Dict[str, Any]]:
         """Get static DHCP host configurations."""
         _LOGGER.debug("Calling ubus uci.get for DHCP hosts on %s", self.host)
-        result = await self.call_ubus(session_id, "uci", "get", {"config": "dhcp", "type": "host"})
+        result = await self.call_ubus(
+            session_id, "uci", "get", {"config": "dhcp", "type": "host"}, probe=probe
+        )
         _LOGGER.debug("Static DHCP hosts ubus call result on %s: %s", self.host, result)
         return result if result else None
 
