@@ -31,6 +31,7 @@ except ImportError:
     UNIT_MEGABYTES = "MB"
     UNIT_SECONDS = "s"
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -68,6 +69,8 @@ async def async_setup_entry(
     entities = []
     routers = config_entry.data.get(CONF_ROUTERS, [])
 
+    _remove_temperature_sensors(hass, config_entry)
+
     for router_config in routers:
         router_host = router_config[CONF_HOST]
         router_name = router_config[CONF_NAME]
@@ -84,7 +87,6 @@ async def async_setup_entry(
             ]
         )
 
-        entities.append(WrtManagerTemperatureSensor(coordinator, router_host, router_name))
         _LOGGER.info("Created system monitoring sensors for %s", router_name)
 
         # Interface binary sensors are now in binary_sensor.py for better UX
@@ -163,6 +165,23 @@ async def async_setup_entry(
 
     async_add_entities(entities)
     _LOGGER.info("Set up %d sensors for %d routers", len(entities), len(routers))
+
+
+def _remove_temperature_sensors(hass: HomeAssistant, config_entry: ConfigEntry) -> None:
+    """Remove the per-router Temperature sensors older versions created.
+
+    They never had a value: ubus exposes no temperature to the integration's
+    ACL, so they sat unavailable on every router.
+    """
+    entity_registry = er.async_get(hass)
+    for entry in er.async_entries_for_config_entry(entity_registry, config_entry.entry_id):
+        if (
+            entry.domain == "sensor"
+            and entry.unique_id.startswith("wrtmanager_")
+            and entry.unique_id.endswith("_temperature")
+        ):
+            _LOGGER.debug("Removing unused temperature sensor %s", entry.entity_id)
+            entity_registry.async_remove(entry.entity_id)
 
 
 class WrtManagerSensorBase(CoordinatorEntity[WrtManagerCoordinator], SensorEntity):
@@ -421,29 +440,6 @@ class WrtManagerMemoryFreeSensor(WrtManagerSensorBase):
             # OpenWrt returns memory in bytes, convert to MB
             return round(free_bytes / (1024 * 1024), 1)
         return None
-
-
-class WrtManagerTemperatureSensor(WrtManagerSensorBase):
-    """Sensor for router temperature if available."""
-
-    def __init__(self, coordinator: WrtManagerCoordinator, router_host: str, router_name: str):
-        """Initialize the temperature sensor."""
-        super().__init__(coordinator, router_host, router_name, "temperature", "Temperature")
-        self._attr_device_class = SensorDeviceClass.TEMPERATURE
-        self._attr_native_unit_of_measurement = "°C"
-        self._attr_state_class = SensorStateClass.MEASUREMENT
-
-    @property
-    def native_value(self) -> Optional[float]:
-        """Return temperature in Celsius."""
-        system_data = self._get_system_data()
-        # Temperature data varies by router model
-        return system_data.get("temperature")
-
-    @property
-    def available(self) -> bool:
-        """Return if temperature is available."""
-        return super().available and self._get_system_data().get("temperature") is not None
 
 
 class WrtManagerLoadAverageSensor(WrtManagerSensorBase):

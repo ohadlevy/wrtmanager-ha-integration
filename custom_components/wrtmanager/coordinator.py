@@ -199,6 +199,23 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
         """Mark a per-router condition as resolved so it is logged again if it recurs."""
         self._reported.discard((host, key))
 
+    def _report_missing_dhcp_server(self) -> None:
+        """Say once if every router was asked for DHCP leases and none had any."""
+        if self._dhcp_routers:
+            self._clear_report("*", "no_dhcp_server")
+            return
+        if not self.routers or not set(self.routers) <= self._tried_dhcp:
+            return
+        self._report_once(
+            "*",
+            "no_dhcp_server",
+            logging.INFO,
+            "None of the configured routers returned DHCP leases, so device hostnames "
+            "and IPs come only from what the access points see. If one of them is "
+            "your DHCP server, re-run the setup script on it so its ACL allows "
+            "luci-rpc.getDHCPLeases",
+        )
+
     async def _async_update_data(self) -> Dict[str, Any]:
         """Fetch data from all routers."""
         _LOGGER.debug("Starting data update for %d routers", len(self.routers))
@@ -311,8 +328,8 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
                     client = self.routers[fallback_host]
 
                     _LOGGER.debug("Fallback: trying DHCP on router %s", fallback_host)
-                    dhcp_leases = await client.get_dhcp_leases(session_id)
-                    static_hosts = await client.get_static_dhcp_hosts(session_id)
+                    dhcp_leases = await client.get_dhcp_leases(session_id, probe=True)
+                    static_hosts = await client.get_static_dhcp_hosts(session_id, probe=True)
 
                     has_leases = bool(
                         (
@@ -332,6 +349,8 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
                 except Exception as ex:
                     _LOGGER.warning("Fallback DHCP query failed for %s: %s", fallback_host, ex)
                     self._tried_dhcp.add(fallback_host)
+
+        self._report_missing_dhcp_server()
 
         # Build interface-to-network mapping from wireless status data
         interface_network_map = self._build_interface_network_map(interfaces)
@@ -543,12 +562,15 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
             should_try_dhcp = host in self._dhcp_routers or host not in self._tried_dhcp
 
             if should_try_dhcp:
+                # Until a router has returned leases, asking it is a probe: most
+                # APs aren't DHCP servers and a refusal there is expected
+                probe = host not in self._dhcp_routers
                 _LOGGER.debug("Router %s - attempting to get DHCP leases...", host)
-                dhcp_leases = await client.get_dhcp_leases(session_id)
+                dhcp_leases = await client.get_dhcp_leases(session_id, probe=probe)
                 _LOGGER.debug("Router %s - DHCP leases result: %s", host, dhcp_leases)
 
                 _LOGGER.debug("Router %s - attempting to get static DHCP hosts...", host)
-                static_hosts = await client.get_static_dhcp_hosts(session_id)
+                static_hosts = await client.get_static_dhcp_hosts(session_id, probe=probe)
                 _LOGGER.debug("Router %s - static hosts result: %s", host, static_hosts)
 
                 has_leases = bool(

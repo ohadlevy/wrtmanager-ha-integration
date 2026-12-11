@@ -705,8 +705,6 @@ class RouterHealthCard extends WrtManagerMixin(LitElement) {
       const load1m = this.hass.states[`sensor.${prefix}_load_average_1m`];
       const load5m = this.hass.states[`sensor.${prefix}_load_average_5m`];
       const load15m = this.hass.states[`sensor.${prefix}_load_average_15m`];
-      const tempId = `sensor.${prefix}_temperature`;
-      const temp = this.hass.states[tempId];
       const traffic = this.hass.states[`sensor.${prefix}_total_traffic`];
       const uptimeId = `sensor.${prefix}_uptime`;
       const uptime = this.hass.states[uptimeId];
@@ -726,11 +724,6 @@ class RouterHealthCard extends WrtManagerMixin(LitElement) {
       }
 
       const areaName = haDevice ? this.getAreaName(haDevice.area_id) : null;
-
-      let validTemp = temp;
-      if (temp && haDevice && this.hass.entities) {
-        if (!this.entityBelongsToDevice(tempId, haDevice.id)) validTemp = null;
-      }
 
       let haDeviceCount = null;
       if (haDevice && this.hass.devices) {
@@ -755,8 +748,6 @@ class RouterHealthCard extends WrtManagerMixin(LitElement) {
         radios: deviceCount?.attributes?.radios || [],
         haDeviceCount,
         memFree: parseState(memFree),
-        temperature: parseState(validTemp),
-        temperatureId: validTemp ? tempId : null,
         totalTraffic: parseState(traffic),
         trafficId: traffic ? `sensor.${prefix}_total_traffic` : null,
         trafficAttrs: traffic?.attributes || {},
@@ -788,13 +779,6 @@ class RouterHealthCard extends WrtManagerMixin(LitElement) {
     if (val == null) return "var(--secondary-text-color)";
     if (val < 0.5) return "#4caf50";
     if (val < 1.0) return "#ff9800";
-    return "#f44336";
-  }
-
-  _tempColor(temp) {
-    if (temp == null) return "var(--secondary-text-color)";
-    if (temp < 60) return "#4caf50";
-    if (temp < 75) return "#ff9800";
     return "#f44336";
   }
 
@@ -851,7 +835,8 @@ class RouterHealthCard extends WrtManagerMixin(LitElement) {
         name: attrs.ssid_name,
         bandLabel,
         disabled: !isEnabled,
-        devices: isEnabled ? (attrs.connected_devices ?? null) : null,
+        // Count for this router only; connected_devices is the total over all routers
+        devices: isEnabled ? (attrs.devices_per_router?.[routerName] ?? null) : null,
       };
     }).sort((a, b) => a.name.localeCompare(b.name));
   }
@@ -923,12 +908,6 @@ class RouterHealthCard extends WrtManagerMixin(LitElement) {
               <ha-icon icon="mdi:devices" style="--mdc-icon-size: 14px;"></ha-icon>
               ${r.deviceCount ?? "-"}
             </span>
-            ${r.temperature != null ? html`
-              <span class="rhc-badge rhc-clickable" style="color: ${this._tempColor(r.temperature)}"
-                title="Router CPU temperature" @click=${() => this.showMoreInfo(r.temperatureId)}>
-                <ha-icon icon="mdi:thermometer" style="--mdc-icon-size: 14px;"></ha-icon>
-                ${r.temperature}\u00B0C
-              </span>` : ""}
             ${r.uptime != null ? html`
               <span class="rhc-badge rhc-clickable" title="Router uptime" @click=${() => this.showMoreInfo(r.uptimeId)}>
                 <ha-icon icon="mdi:timer-outline" style="--mdc-icon-size: 14px;"></ha-icon>
@@ -2052,7 +2031,7 @@ customElements.define("wifi-networks-card-editor", WifiNetworksCardEditor);
 window.customCards = window.customCards || [];
 window.customCards.push(
   { type: "network-devices-card", name: "Network Devices", description: "All network clients — WiFi grouped by AP with signal/disconnect, wired clients grouped by network segment", preview: true },
-  { type: "router-health-card", name: "Router Health", description: "Router health overview with memory, load, devices, temperature, traffic", preview: true },
+  { type: "router-health-card", name: "Router Health", description: "Router health overview with memory, load, devices, traffic", preview: true },
   { type: "network-topology-card", name: "Network Topology", description: "Visual network topology with signal quality color coding", preview: true },
   { type: "signal-heatmap-card", name: "Signal Heatmap", description: "Signal strength list with quality filtering and sorting", preview: true },
   { type: "roaming-activity-card", name: "Roaming Activity", description: "Track device roaming between access points with live event log", preview: true },
