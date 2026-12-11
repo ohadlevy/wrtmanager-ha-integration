@@ -75,8 +75,6 @@ class TestAclBasePermissions:
 
     def test_existing_permissions_preserved_without_dhcp(self):
         ubus = _get_read_ubus(self.acl_no_dhcp)
-        assert "hostapd.*" in ubus
-        assert "get_clients" in ubus["hostapd.*"]
         assert "iwinfo" in ubus
         assert "assoclist" in ubus["iwinfo"]
         assert "devices" in ubus["iwinfo"]
@@ -92,7 +90,6 @@ class TestAclBasePermissions:
         assert "status" in ubus["network.device"]
         assert "dhcp" in ubus
         assert "ipv4leases" in ubus["dhcp"]
-        assert "ipv6leases" in ubus["dhcp"]
 
     def test_write_permissions_unchanged(self):
         for acl in (self.acl_no_dhcp, self.acl_with_dhcp):
@@ -124,3 +121,99 @@ class TestAclDhcpPermissions:
     def test_luci_rpc_absent_when_no_dhcp(self):
         ubus = _get_read_ubus(self.acl_no_dhcp)
         assert "luci-rpc" not in ubus
+
+
+INTEGRATION_DIR = os.path.join(os.path.dirname(__file__), "..", "custom_components", "wrtmanager")
+
+
+def _integration_ubus_calls() -> set:
+    """(object, method) pairs the integration passes to call_ubus."""
+    import re
+
+    calls = set()
+    for name in os.listdir(INTEGRATION_DIR):
+        if not name.endswith(".py"):
+            continue
+        with open(os.path.join(INTEGRATION_DIR, name)) as f:
+            source = f.read()
+        for obj, method in re.findall(r'call_ubus\(\s*\w+,\s*(f?"[^"]+"|\w+),\s*"([^"]+)"', source):
+            if obj.startswith('"'):
+                obj = obj.strip('"')
+            else:
+                obj = "hostapd.*"  # hostapd.<iface>, built in a variable
+            calls.add((obj, method))
+    return calls
+
+
+def _granted(acl: dict) -> set:
+    granted = set()
+    for access in ("read", "write"):
+        for obj, methods in acl["hass"][access]["ubus"].items():
+            granted.update((obj, m) for m in methods)
+    return granted
+
+
+class TestAclIsMinimal:
+    """The ACL grants what the integration calls, and nothing more."""
+
+    def test_every_grant_is_used(self):
+        used = _integration_ubus_calls() | {("session", "login"), ("session", "access")}
+        unused = _granted(_extract_acl_json(dhcp_enabled=True)) - used
+        assert not unused, f"ACL grants calls the integration never makes: {sorted(unused)}"
+
+    def test_every_call_is_granted_on_a_dhcp_server(self):
+        missing = _integration_ubus_calls() - _granted(_extract_acl_json(dhcp_enabled=True))
+        assert not missing, f"Integration makes calls the ACL doesn't grant: {sorted(missing)}"
+
+    def test_no_call_that_returns_wifi_keys(self):
+        """luci-rpc.getWirelessDevices returns PSKs; it was rejected for that reason."""
+        assert ("luci-rpc", "getWirelessDevices") not in _integration_ubus_calls()
+        for dhcp in (True, False):
+            assert ("luci-rpc", "getWirelessDevices") not in _granted(_extract_acl_json(dhcp))
+
+
+def _detect_dhcp(tmp_path, sections: dict) -> str:
+    """Run the script's DHCP detection against a fake uci. sections: name -> ignore."""
+    import re
+    import stat
+    import subprocess
+
+    fake = tmp_path / "uci"
+    show = "".join(f"echo 'dhcp.{n}=dhcp'; echo \"dhcp.{n}.interface='lan'\"; " for n in sections)
+    gets = "".join(
+        f'[ "$2" = "dhcp.{n}.ignore" ] && echo {v}; ' for n, v in sections.items() if v is not None
+    )
+    fake.write_text(
+        "#!/bin/sh\n"
+        '[ "$1" = "-q" ] && shift\n'
+        f'case "$1" in show) {show}echo "dhcp.odhcpd=odhcpd";; get) {gets}:;; esac\n'
+    )
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+
+    with open(SCRIPT_PATH) as f:
+        script = f.read()
+    block = re.search(r'^DHCP_ENABLED=\$\(run_on_router ".*?^"\)$', script, re.S | re.M).group(0)
+    result = subprocess.run(
+        ["bash", "-c", 'run_on_router() { sh -c "$1"; }\n' + block + '\necho "$DHCP_ENABLED"'],
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout.strip()
+
+
+class TestDhcpDetection:
+    """luci-rpc is granted only where a DHCP pool is active."""
+
+    def test_access_point_with_disabled_lan_pool(self, tmp_path):
+        assert _detect_dhcp(tmp_path, {"lan": 1}) == "no"
+
+    def test_router_serving_lan(self, tmp_path):
+        assert _detect_dhcp(tmp_path, {"lan": None, "wan": 1}) == "yes"
+
+    def test_only_guest_pool_active(self, tmp_path):
+        assert _detect_dhcp(tmp_path, {"lan": 1, "guest": 0}) == "yes"
+
+    def test_no_dhcp_sections(self, tmp_path):
+        assert _detect_dhcp(tmp_path, {}) == "no"

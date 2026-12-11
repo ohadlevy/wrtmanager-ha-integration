@@ -63,7 +63,7 @@ class TestProbeLogging:
 
         warnings = _records(caplog, UBUS_LOGGER, logging.WARNING)
         assert len(warnings) == 1
-        assert "re-run setup script" in warnings[0].getMessage()
+        assert "luci-rpc.getDHCPLeases access denied" in warnings[0].getMessage()
 
     @pytest.mark.asyncio
     async def test_probe_does_not_hide_later_real_failure(self, caplog):
@@ -160,3 +160,61 @@ class TestNoDhcpServerNotice:
         with caplog.at_level(logging.DEBUG, logger=COORD_LOGGER):
             coordinator._report_missing_dhcp_server()
         assert not any("returned DHCP leases" in r.getMessage() for r in caplog.records)
+
+
+class TestRouterValidationSkipsDhcp:
+    """Adding or editing a router must not ask it for DHCP leases.
+
+    validate_router_connection (add router, edit router) used to call
+    getDHCPLeases outside the coordinator's quiet probe, so editing an access
+    point's host logged an access-denied warning for it.
+    """
+
+    @pytest.mark.asyncio
+    async def test_edit_router_validation_never_calls_luci_rpc(self, caplog):
+        from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PASSWORD, CONF_USERNAME
+
+        from custom_components.wrtmanager.config_flow import validate_router_connection
+
+        calls = []
+
+        async def make_request(self, request_data):
+            _, service, method, _ = request_data["params"]
+            calls.append((service, method))
+            if self.use_https:
+                raise ConnectionError("HTTP only")
+            if service == "session":
+                return {"jsonrpc": "2.0", "result": [0, {"ubus_rpc_session": "abc"}]}
+            if service == "iwinfo":
+                return {"jsonrpc": "2.0", "result": [0, {"devices": ["phy0-ap0"]}]}
+            if service == "system":
+                return {"jsonrpc": "2.0", "result": [0, {}]}
+            return ACCESS_DENIED
+
+        router = {
+            CONF_HOST: "192.168.99.2",
+            CONF_NAME: "AP",
+            CONF_USERNAME: "hass",
+            CONF_PASSWORD: "secret",
+        }
+        with patch.object(UbusClient, "_make_request", make_request):
+            with caplog.at_level(logging.DEBUG):
+                info = await validate_router_connection(None, router)
+
+        assert info["title"] == "AP"
+        assert not [c for c in calls if c[0] in ("luci-rpc", "dhcp", "uci")]
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+class TestAccessDeniedMessage:
+    @pytest.mark.asyncio
+    async def test_does_not_tell_users_to_widen_acls(self, caplog):
+        with patch.object(UbusClient, "_make_request", _responder(NON_DHCP_ROUTER)):
+            client = UbusClient("192.168.1.1")
+            with caplog.at_level(logging.DEBUG):
+                await client.get_dhcp_leases("sid")
+
+        (warning,) = _records(caplog, UBUS_LOGGER, logging.WARNING)
+        message = warning.getMessage()
+        assert "access denied on 192.168.1.1" in message
+        assert "setup script" not in message

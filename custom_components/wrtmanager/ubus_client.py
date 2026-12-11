@@ -307,13 +307,15 @@ class UbusClient:
                     )
                     return None
                 elif error_code == -32002:
-                    # "Access denied" - ACL not configured for this method
+                    # "Access denied" - ACL not configured for this method. Don't tell
+                    # users to widen ACLs: routers may deliberately grant only what
+                    # they need (e.g. no luci-rpc on access points)
                     self._log_failure(
                         service,
                         method,
                         error_code,
-                        "ubus call %s.%s access denied - re-run setup script "
-                        "to update ACL permissions on %s",
+                        "ubus call %s.%s access denied on %s: the router's rpcd ACL "
+                        "for this user doesn't allow it, so data that needs it is skipped",
                         service,
                         method,
                         self.host,

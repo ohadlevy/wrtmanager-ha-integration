@@ -119,17 +119,6 @@ async def validate_router_connection(hass: HomeAssistant, data: dict[str, Any]) 
         system_info = await ubus_client.get_system_info(session_id)
         system_board = await ubus_client.get_system_board(session_id)
 
-        # Test DHCP capability (optional - may not work on dump APs)
-        dhcp_capability = False
-        try:
-            dhcp_data = await ubus_client.get_dhcp_leases(session_id)
-            dhcp_capability = dhcp_data is not None
-        except Exception as ex:
-            _LOGGER.debug("DHCP not available for %s (normal for APs): %s", data[CONF_HOST], ex)
-
-        # Determine router type based on capabilities
-        router_type = "Main Router" if dhcp_capability else "Access Point"
-
         # Close the connection
         await ubus_client.close()
 
@@ -141,12 +130,10 @@ async def validate_router_connection(hass: HomeAssistant, data: dict[str, Any]) 
                 if system_info
                 else "Unknown"
             ),
-            "router_type": router_type,
             "use_https": use_https,  # Return detected protocol
             "verify_ssl": verify_ssl,
             "capabilities": {
                 "wireless": len(devices) if devices else 0,
-                "dhcp": dhcp_capability,
                 "system_info": system_info is not None,
             },
         }
