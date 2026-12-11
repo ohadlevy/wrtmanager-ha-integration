@@ -497,6 +497,35 @@ class TestAreaBasedSSIDGrouping:
         assert "5GHz" in frequency_bands
         assert sorted(frequency_bands) == ["2.4GHz", "5GHz"]
 
+    def test_single_radio_band_comes_from_frequency_bands(
+        self, sample_coordinator_data, sample_config_entry, mock_hass_with_coordinator
+    ):
+        """A radio0 SSID on a 5 GHz radio (swapped phy numbering) reports 5GHz only."""
+        mock_hass, _ = mock_hass_with_coordinator
+        ssid_info = sample_coordinator_data["ssids"]["192.168.1.3"][0]
+        ssid_info["frequency_bands"] = ["5GHz"]  # radio0, but configured as 5 GHz
+        ssid_info["ssid_name"] = "FiveOnly"
+
+        sensor = WrtGlobalSSIDBinarySensor(
+            coordinator=mock_hass_with_coordinator[1],
+            ssid_name="FiveOnly",
+            ssid_group={
+                "routers": ["192.168.1.3"],
+                "ssid_instances": [
+                    {
+                        "router_host": "192.168.1.3",
+                        "router_name": "Kitchen Router",
+                        "ssid_info": ssid_info,
+                    }
+                ],
+                "areas": {"Kitchen"},
+            },
+            config_entry=sample_config_entry,
+        )
+        sensor.hass = mock_hass
+
+        assert sensor.extra_state_attributes["frequency_bands"] == ["5GHz"]
+
     def test_device_info_generation(self, sample_coordinator_data):
         """Test device info generation for global and area SSID sensors."""
         coordinator = Mock(spec=WrtManagerCoordinator)

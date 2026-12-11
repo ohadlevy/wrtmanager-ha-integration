@@ -384,9 +384,9 @@ class WrtGlobalSSIDBinarySensor(CoordinatorEntity, BinarySensorEntity):
                 else:
                     enabled_routers.append(router_name)
 
-                # Collect frequency band info
-                if ssid_data.get("is_consolidated"):
-                    frequency_bands.update(ssid_data.get("frequency_bands", []))
+                # Collect frequency band info (from the radio's real band/frequency)
+                if ssid_data.get("frequency_bands"):
+                    frequency_bands.update(ssid_data["frequency_bands"])
                 else:
                     radio = ssid_data.get("radio", "")
                     if "0" in radio:
@@ -610,9 +610,9 @@ class WrtAreaSSIDBinarySensor(CoordinatorEntity, BinarySensorEntity):
                 else:
                     enabled_routers.append(router_name)
 
-                # Collect frequency band info
-                if ssid_data.get("is_consolidated"):
-                    frequency_bands.update(ssid_data.get("frequency_bands", []))
+                # Collect frequency band info (from the radio's real band/frequency)
+                if ssid_data.get("frequency_bands"):
+                    frequency_bands.update(ssid_data["frequency_bands"])
                 else:
                     radio = ssid_data.get("radio", "")
                     if "0" in radio:
