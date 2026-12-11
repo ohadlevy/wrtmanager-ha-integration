@@ -21,7 +21,8 @@ services:
     volumes:
       - ./.state/ha-config:/config
       - ./docker/configuration.yaml:/config/configuration.yaml:ro
-      - ../custom_components/wrtmanager:/config/custom_components/wrtmanager:ro
+      # WRTMANAGER_SRC: another copy of the integration (upgrade-test uses an old release)
+      - ${WRTMANAGER_SRC:-../custom_components/wrtmanager}:/config/custom_components/wrtmanager:ro
     healthcheck:
       test: ["CMD", "curl", "-fs", "-o", "/dev/null", "http://localhost:8123/manifest.json"]
       interval: 5s

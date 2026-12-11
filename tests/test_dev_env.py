@@ -83,6 +83,8 @@ def test_compose_mounts_existing_paths(compose):
     for service in compose["services"].values():
         for volume in service.get("volumes", []):
             source = volume.split(":")[0]
+            if source.startswith("${"):  # ${VAR:-default}: check the default
+                source = volume[volume.index(":-") + 2 : volume.index("}")]
             if source.startswith("./.state"):
                 continue  # created at runtime, gitignored
             assert (DEV_DIR / source).exists(), f"{source} missing"
@@ -317,3 +319,121 @@ def test_e2e_tests_allow_ipv6_loopback():
     for name in ("test_e2e_edit_router.py", "test_entities.py"):
         text = (DEV_DIR.parent / "tests" / "e2e" / name).read_text()
         assert '"::1"' in text, name
+
+
+# --- dev/env.sh upgrade-test (dev/upgrade_check.py) ---------------------------
+
+
+@pytest.fixture(scope="module")
+def upgrade_check():
+    spec = importlib.util.spec_from_file_location("upgrade_check", DEV_DIR / "upgrade_check.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _entity(entity_id, device="dev1", state="on", restored=False):
+    return {
+        "entity_id": entity_id,
+        "device_id": device,
+        "disabled_by": None,
+        "state": state,
+        "restored": restored,
+    }
+
+
+def _snapshot(entities, resources=("/wrtmanager/wrtmanager-cards.js?v=1.1.0",)):
+    return {
+        "entities": entities,
+        "devices": {
+            "dev1": {
+                "identifiers": [["wrtmanager", "routers:18001"]],
+                "name": "Main",
+                "area_id": "a",
+            }
+        },
+        "resources": list(resources),
+    }
+
+
+def test_upgrade_check_passes_clean_upgrade(upgrade_check):
+    before = _snapshot(
+        {
+            "wrtmanager_main_memory_usage": _entity("sensor.main_memory_usage"),
+            "wrtmanager_main_temperature": _entity("sensor.main_temperature", state="unavailable"),
+        },
+        resources=["/wrtmanager/wrtmanager-cards.js?v=1.1.0-rc.1"],
+    )
+    after = _snapshot(
+        {
+            "wrtmanager_main_memory_usage": _entity("sensor.main_memory_usage"),
+            "wrtmanager_main_uptime": _entity("sensor.main_uptime"),
+        }
+    )
+    log = "WARNING [homeassistant.loader] wrtmanager has not been tested by Home Assistant"
+
+    problems, notes = upgrade_check.compare(before, after, log, "1.1.0")
+
+    assert problems == []
+    assert any("temperature" in n for n in notes)
+    assert any("sensor.main_uptime" in n for n in notes)
+
+
+def test_upgrade_check_reports_breakage(upgrade_check):
+    before = _snapshot(
+        {
+            "wrtmanager_main_memory_usage": _entity("sensor.main_memory_usage"),
+            "wrtmanager_main_load": _entity("sensor.main_load"),
+            "wrtmanager_aa_presence": _entity("binary_sensor.aa_presence"),
+            "wrtmanager_main_cpu": _entity("sensor.main_cpu"),
+        }
+    )
+    after = _snapshot(
+        {
+            "wrtmanager_main_memory_usage": _entity("sensor.main_memory_usage_2"),
+            "wrtmanager_aa_presence": _entity("binary_sensor.aa_presence", restored=True),
+            "wrtmanager_main_cpu": _entity("sensor.main_cpu", device="dev2"),
+        },
+        resources=["/wrtmanager/wrtmanager-cards.js?v=1.1.0-rc.1"],
+    )
+    after["devices"] = {}
+    log = (
+        "2026-12-11 ERROR (MainThread) [custom_components.wrtmanager.coordinator] boom\n"
+        "2026-12-11 ERROR (MainThread) [homeassistant.components.other] not ours\n"
+    )
+
+    problems, _ = upgrade_check.compare(before, after, log, "1.1.0")
+    text = "\n".join(problems)
+
+    assert "entity_id changed: sensor.main_memory_usage -> sensor.main_memory_usage_2" in text
+    assert "entity lost: sensor.main_load" in text
+    assert "binary_sensor.aa_presence is no longer provided" in text
+    assert "sensor.main_cpu moved to another device" in text
+    assert "device lost: Main" in text
+    assert "Lovelace resource" in text
+    assert "boom" in text and "not ours" not in text
+
+
+def test_upgrade_check_static_scenario_drops_timed_events(upgrade_check, tmp_path):
+    out = tmp_path / "scenario.json"
+    upgrade_check.static_scenario(str(DEV_DIR / "scenarios" / "default.json"), str(out))
+    scenario = json.loads(out.read_text())
+    assert scenario["time_events"] == []
+    assert scenario["routers"]
+
+
+def test_env_sh_upgrade_test_needs_fresh_state(tmp_path):
+    """upgrade-test refuses to run over an existing HA (it would mix versions)."""
+    dev = tmp_path / "dev"
+    dev.mkdir()
+    (dev / "env.sh").write_text((DEV_DIR / "env.sh").read_text())
+    (dev / ".state" / "ha-config").mkdir(parents=True)
+    result = subprocess.run(
+        ["bash", str(dev / "env.sh"), "upgrade-test", "v1.0.1"],
+        capture_output=True,
+        text=True,
+        env={"PATH": "/usr/bin:/bin", "COMPOSE": "false"},
+        check=False,
+    )
+    assert result.returncode == 1
+    assert "dev/env.sh reset" in result.stderr

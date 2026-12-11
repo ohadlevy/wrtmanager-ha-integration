@@ -142,11 +142,11 @@ def test_edit_router_host_and_name_keeps_entities(ha_api, wrt_entry, socket_enab
         "{{ device_id(s.entity_id) }}|{% endif %}{% endfor %}"
     ).split("|")[0]
     assert device_id, f"No device found for router {old_host}"
-    area_before = _template(f"{{{{ area_id('{device_id}') }}}}")
-    entities_before = _router_entities(device_id)
     # Right after an HA restart entities are still being added; compare settled states
     _wait_loaded(ha_api, entry_id)
     _wait_stable_states(ha_api)
+    area_before = _template(f"{{{{ area_id('{device_id}') }}}}")
+    entities_before = _router_entities(device_id)
     states_before = {s["entity_id"]: s["state"] for s in ha_api("/api/states")}
     assert entities_before, "Router device has no entities"
 
@@ -163,7 +163,8 @@ def test_edit_router_host_and_name_keeps_entities(ha_api, wrt_entry, socket_enab
         assert _template(f"{{{{ area_id('{device_id}') }}}}") == area_before
         assert _router_entities(device_id) == entities_before
         states = {s["entity_id"]: s for s in ha_api("/api/states")}
-        assert set(states) == set(states_before), "Entities added or lost by the edit"
+        added, lost = set(states) - set(states_before), set(states_before) - set(states)
+        assert not added and not lost, f"Edit added {sorted(added)} and lost {sorted(lost)}"
         # SSID sensors live on their own device; a reload used to leave them unavailable
         ssid_sensors = {e for e in states if e.startswith("binary_sensor.") and e.endswith("_ssid")}
         for entity_id in entities_before | ssid_sensors:
