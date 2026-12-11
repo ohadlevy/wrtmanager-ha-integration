@@ -8,10 +8,7 @@ import voluptuous as vol
 from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import (
-    MockConfigEntry,
-    async_test_home_assistant,
-)
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.wrtmanager.config_flow import (
     CannotConnect,
@@ -27,8 +24,6 @@ from custom_components.wrtmanager.const import (
     DOMAIN,
 )
 
-pytestmark = pytest.mark.asyncio
-
 VALIDATE = "custom_components.wrtmanager.config_flow.validate_router_connection"
 
 
@@ -42,14 +37,6 @@ def _router(host, name, password="secret"):
         CONF_ROUTER_USE_HTTPS: False,
         CONF_ROUTER_VERIFY_SSL: False,
     }
-
-
-@pytest_asyncio.fixture
-async def hass():
-    """Minimal Home Assistant instance with real device and entity registries."""
-    async with async_test_home_assistant() as hass_instance:
-        yield hass_instance
-        await hass_instance.async_stop(force=True)
 
 
 @pytest_asyncio.fixture
@@ -257,9 +244,9 @@ async def test_registry_migration_keeps_device_and_entities(hass, entry):
 
     migrate_router_registry(hass, entry, "192.168.1.1", "10.0.0.1", "Main Router", "Core Router")
 
-    moved = dev_reg.async_get_device(identifiers={(DOMAIN, "10.0.0.1")})
+    moved = dev_reg.async_get_device_by_identifier((DOMAIN, "10.0.0.1"), entry.entry_id)
     assert moved is not None and moved.id == router.id
-    assert dev_reg.async_get_device(identifiers={(DOMAIN, "192.168.1.1")}) is None
+    assert dev_reg.async_get_device_by_identifier((DOMAIN, "192.168.1.1"), entry.entry_id) is None
 
     assert ent_reg.async_get(memory.entity_id).unique_id == "wrtmanager_core_router_memory_usage"
     assert ent_reg.async_get(iface.entity_id).unique_id == "wrtmanager_core_router_wlan0_status"
@@ -288,7 +275,9 @@ async def test_registry_migration_noop_when_unchanged(hass, entry):
     migrate_router_registry(hass, entry, "192.168.1.1", "192.168.1.1", "Main Router", "Main Router")
 
     assert ent_reg.async_get(memory.entity_id).unique_id == "wrtmanager_main_router_memory_usage"
-    assert dr.async_get(hass).async_get_device(identifiers={(DOMAIN, "192.168.1.1")})
+    assert dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, "192.168.1.1"), entry.entry_id
+    )
     assert ent_reg.async_get(button.entity_id).unique_id.startswith("wrtmanager_192_168_1_1_")
 
 
@@ -303,7 +292,7 @@ async def test_edit_router_runs_registry_migration(hass, entry):
             _edit_input(**{CONF_HOST: "10.0.0.1", CONF_NAME: "Core Router"})
         )
 
-    dev = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, "10.0.0.1")})
+    dev = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, "10.0.0.1"), entry.entry_id)
     assert dev.id == router.id
     unique_id = er.async_get(hass).async_get(memory.entity_id).unique_id
     assert unique_id == "wrtmanager_core_router_memory_usage"

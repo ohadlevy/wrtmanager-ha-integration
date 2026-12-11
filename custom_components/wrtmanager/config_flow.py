@@ -163,6 +163,17 @@ def _safe_router_name(name: str) -> str:
     return name.lower().replace(" ", "_").replace("-", "_")
 
 
+def _get_router_device(
+    device_registry: dr.DeviceRegistry, host: str, config_entry_id: str
+) -> dr.DeviceEntry | None:
+    """Look up a router device of this config entry by host."""
+    identifier = (DOMAIN, host)
+    # async_get_device is deprecated in newer Home Assistant releases
+    if hasattr(device_registry, "async_get_device_by_identifier"):
+        return device_registry.async_get_device_by_identifier(identifier, config_entry_id)
+    return device_registry.async_get_device(identifiers={identifier})
+
+
 def migrate_router_registry(
     hass: HomeAssistant,
     entry: config_entries.ConfigEntry,
@@ -181,10 +192,10 @@ def migrate_router_registry(
     device_registry = dr.async_get(hass)
     entity_registry = er.async_get(hass)
 
-    router_device = device_registry.async_get_device(identifiers={(DOMAIN, old_host)})
+    router_device = _get_router_device(device_registry, old_host, entry.entry_id)
 
     if new_host != old_host and router_device is not None:
-        if device_registry.async_get_device(identifiers={(DOMAIN, new_host)}) is None:
+        if _get_router_device(device_registry, new_host, entry.entry_id) is None:
             device_registry.async_update_device(
                 router_device.id, new_identifiers={(DOMAIN, new_host)}
             )
