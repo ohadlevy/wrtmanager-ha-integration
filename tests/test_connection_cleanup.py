@@ -105,20 +105,6 @@ async def test_rejected_credentials_report_invalid_auth(clients):
     assert all(c.closed for c in clients)
 
 
-async def test_authenticate_can_skip_error_logging(caplog):
-    async def fail(self, data):
-        raise UbusConnectionError("refused")
-
-    client = UbusClient("192.168.1.1", "hass", "secret")
-    with patch.object(UbusClient, "_make_request", fail):
-        with pytest.raises(Exception):
-            await client.authenticate(log_failure=False)
-        assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
-        with pytest.raises(Exception):
-            await client.authenticate()
-        assert [r for r in caplog.records if r.levelno >= logging.ERROR]
-
-
 async def test_coordinator_shutdown_stops_refreshes_and_closes_clients():
     config_entry = MagicMock()
     config_entry.data = {"routers": [{"host": "192.168.1.1", "username": "u", "password": "p"}]}

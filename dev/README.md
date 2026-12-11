@@ -7,8 +7,8 @@ integration is configured, and a **WrtManager** sidebar dashboard with every
 card is created.
 
 Requires Docker or Podman with a Compose provider. Docker Desktop and Podman
-Desktop on macOS both work, and Podman is used automatically when Docker isn't
-installed. Tested with Docker Compose 2.2.3, 2.19 and 5.7, and with
+Desktop on macOS both work. Docker is used when its daemon is running,
+otherwise Podman (so a stopped Docker Desktop is fine). Tested with Docker Compose 2.2.3, 2.19 and 5.7, and with
 podman-compose 1.6.0 (`podman compose version` shows which one `podman
 compose` uses). Nothing else is installed on your machine: the mock routers
 and the setup job run in the HA image too.
@@ -32,6 +32,7 @@ Overview is HA's auto-generated Home panel, not the cards.
 | `dev/env.sh down` | Stop (HA state is kept in `dev/.state/`) |
 | `dev/env.sh reset` | Stop and delete all HA state |
 | `dev/env.sh venv` | Create `.venv` with the test dependencies (see below) |
+| `dev/env.sh e2e [pytest args]` | Run the E2E tests against the running environment |
 
 Settings (environment variables):
 
@@ -42,7 +43,7 @@ Settings (environment variables):
 | `HA_IMAGE` | `ghcr.io/home-assistant/home-assistant` | Or `homeassistant/home-assistant` (Docker Hub) |
 | `SCENARIO` | `scenarios/default.json` | Mock scenario, relative to `dev/` (also `up --scenario`) |
 | `ROUTER_USERNAME` / `ROUTER_PASSWORD` | `hass` / prompt | Credentials for `--real` |
-| `COMPOSE` | `docker compose`, else `podman compose` | Force one, e.g. `COMPOSE="podman compose"` |
+| `COMPOSE` | `docker compose` if Docker is running, else `podman compose` | Force one, e.g. `COMPOSE="podman compose"` |
 | `COMPOSE_PROJECT_NAME` | `wrtmanager-dev` | Set it (and `HA_PORT`) to run a second copy, e.g. from a git worktree |
 
 ## Mock routers
@@ -109,15 +110,26 @@ dev/env.sh venv
 PYTHONPATH=. .venv/bin/python -m pytest tests/ -v      # unit tests, no HA needed
 ```
 
-`up` writes a long-lived API token to `dev/.state/token` for the E2E tests:
+Run the E2E tests against the running environment (extra arguments go to
+pytest, e.g. `-k edit_router`):
 
 ```bash
-HA_URL=http://localhost:8123 HA_TOKEN=$(cat dev/.state/token) \
+dev/env.sh e2e
+```
+
+That is the same as the command below; `up` writes the long-lived API token to
+`dev/.state/token`. Use `127.0.0.1`, not `localhost`: on macOS `localhost` can
+resolve to IPv6 `::1` first.
+
+```bash
+HA_URL=http://127.0.0.1:8123 HA_TOKEN=$(cat dev/.state/token) \
   .venv/bin/python -m pytest tests/e2e -v -p no:cacheprovider
 ```
 
-`tests/e2e/test_e2e_edit_router.py` changes a router's host; against the mocks,
-run it with `E2E_EDIT_ROUTER_HOST=mock-routers:18001`.
+`tests/e2e/test_e2e_edit_router.py` changes a router's host to another name for
+the same router; against the mocks it switches `routers:<port>` to
+`mock-routers:<port>` by itself. Set `E2E_EDIT_ROUTER_HOST` to choose the new
+host, e.g. for real routers.
 
 ## The issue pipeline
 

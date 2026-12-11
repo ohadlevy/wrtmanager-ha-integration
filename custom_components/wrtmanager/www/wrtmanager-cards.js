@@ -752,6 +752,7 @@ class RouterHealthCard extends WrtManagerMixin(LitElement) {
         memoryUsageId: id,
         deviceCount: parseState(deviceCount),
         deviceCountId,
+        radios: deviceCount?.attributes?.radios || [],
         haDeviceCount,
         memFree: parseState(memFree),
         temperature: parseState(validTemp),
@@ -855,6 +856,19 @@ class RouterHealthCard extends WrtManagerMixin(LitElement) {
     }).sort((a, b) => a.name.localeCompare(b.name));
   }
 
+  _renderRadios(radios) {
+    if (!radios || radios.length === 0) return "";
+    return html`
+      <div class="rhc-radios">
+        <ha-icon icon="mdi:access-point" style="--mdc-icon-size: 14px;"></ha-icon>
+        ${radios.map(r => html`
+          <span class="rhc-radio" title="${r.frequency_mhz} MHz${r.txpower_dbm != null ? `, ${r.txpower_dbm} dBm` : ""}">
+            ${r.band} ch <span class="rhc-radio-ch">${r.channel ?? "?"}</span>
+          </span>`)}
+      </div>
+    `;
+  }
+
   _renderSsidPills(ssids) {
     if (!ssids || ssids.length === 0) return "";
     return html`
@@ -939,6 +953,7 @@ class RouterHealthCard extends WrtManagerMixin(LitElement) {
               <span class="rhc-traffic-label">since boot</span>
             </div>
           </div>` : ""}
+        ${this._renderRadios(r.radios)}
         ${this._renderSsidPills(this._findSsidsForRouter(r.name))}
         ${r.swVersion ? html`<div class="rhc-version">${r.swVersion}</div>` : ""}
       </div>
@@ -988,6 +1003,8 @@ class RouterHealthCard extends WrtManagerMixin(LitElement) {
       .rhc-version { font-size: 0.7em; color: var(--disabled-text-color, #666); text-align: right; }
       .rhc-clickable { cursor: pointer; border-radius: 6px; padding: 2px; margin: -2px; }
       .rhc-clickable:hover { background: rgba(var(--rgb-primary-color,255,255,255),0.05); }
+      .rhc-radios { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--secondary-text-color); }
+      .rhc-radio-ch { font-family: monospace; color: var(--primary-text-color); }
       .rhc-ssids { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
       .rhc-ssid-pill { font-size: 0.75em; padding: 2px 7px; border-radius: 10px; background: rgba(var(--rgb-primary-color,33,150,243),0.08); border: 1px solid rgba(var(--rgb-primary-color,33,150,243),0.2); white-space: nowrap; }
       .rhc-ssid-off { opacity: 0.45; text-decoration: line-through; }

@@ -23,10 +23,11 @@ dev/env.sh venv                      # .venv with test deps (Python 3.14, via uv
 dev/env.sh up                        # HA (latest stable) + mock routers, onboarded + configured
 dev/env.sh up --real 192.168.1.1,... # real routers instead (reset first when switching)
 dev/env.sh restart                   # reload after code changes
+dev/env.sh e2e                       # E2E tests against it
 dev/env.sh logs | status | down | reset | update
 ```
 - Dashboard: http://localhost:8123/wrt-manager (sidebar "WrtManager"); login wrt / wrt-test-123
-- E2E: `HA_URL=http://localhost:8123 HA_TOKEN=$(cat dev/.state/token) .venv/bin/python -m pytest tests/e2e -v`
+- E2E: `dev/env.sh e2e` (= `HA_URL=http://127.0.0.1:8123 HA_TOKEN=$(cat dev/.state/token) .venv/bin/python -m pytest tests/e2e -v`)
 - `HA_VERSION=2026.10.4` pins HA (CI's unit-test version); `HA_PORT`, `COMPOSE_PROJECT_NAME` run a second copy
 - Mocks are `routers:18001..` (alias `mock-routers`) inside the compose network
 

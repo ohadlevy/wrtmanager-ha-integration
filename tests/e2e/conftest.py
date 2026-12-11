@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-HA_URL = os.environ.get("HA_URL", "http://localhost:18123")
+HA_URL = os.environ.get("HA_URL", "http://127.0.0.1:8123")
 HA_TOKEN = os.environ.get("HA_TOKEN", "")
 
 

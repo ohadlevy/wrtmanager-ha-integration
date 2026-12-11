@@ -231,3 +231,89 @@ def test_sidebar_dashboard_has_every_card(setup_ha):
     ).read_text()
     for card in setup_ha.DASHBOARD_CONFIG["views"][0]["cards"]:
         assert card["type"].removeprefix("custom:") in cards_js
+
+
+def _fake_runtime(bin_dir, name, info_ok):
+    """A docker/podman stand-in: `info` succeeds or fails, other calls are logged."""
+    script = bin_dir / name
+    script.write_text(
+        "#!/bin/sh\n"
+        f'if [ "$1" = info ]; then exit {0 if info_ok else 1}; fi\n'
+        f'echo "{name} $*" >> "{bin_dir}/calls.log"\n'
+    )
+    script.chmod(0o755)
+
+
+def _run_env_sh(bin_dir, *args):
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(bin_dir)}
+    return subprocess.run(
+        ["bash", str(DEV_DIR / "env.sh"), *args],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+
+
+def test_env_sh_uses_podman_when_docker_daemon_is_stopped(tmp_path):
+    """A Docker CLI whose daemon isn't running must not be picked."""
+    _fake_runtime(tmp_path, "docker", info_ok=False)
+    _fake_runtime(tmp_path, "podman", info_ok=True)
+
+    _run_env_sh(tmp_path, "status")
+
+    calls = (tmp_path / "calls.log").read_text().splitlines()
+    assert calls
+    assert all(call.startswith("podman compose") for call in calls)
+
+
+def test_env_sh_prefers_running_docker(tmp_path):
+    _fake_runtime(tmp_path, "docker", info_ok=True)
+    _fake_runtime(tmp_path, "podman", info_ok=True)
+
+    _run_env_sh(tmp_path, "status")
+
+    calls = (tmp_path / "calls.log").read_text().splitlines()
+    assert calls
+    assert all(call.startswith("docker compose") for call in calls)
+
+
+def test_env_sh_explains_when_nothing_is_running(tmp_path):
+    _fake_runtime(tmp_path, "docker", info_ok=False)
+    _fake_runtime(tmp_path, "podman", info_ok=False)
+
+    result = _run_env_sh(tmp_path, "status")
+
+    assert result.returncode == 1
+    assert "podman machine start" in result.stderr
+
+
+@pytest.fixture(scope="module")
+def edit_router_e2e():
+    path = DEV_DIR.parent / "tests" / "e2e" / "test_e2e_edit_router.py"
+    spec = importlib.util.spec_from_file_location("e2e_edit_router", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize(
+    ("host", "alt"),
+    [
+        ("routers:18001", "mock-routers:18001"),
+        ("mock-routers:18002", "routers:18002"),
+        ("127.0.0.1:18001", "localhost:18001"),
+        ("localhost", "127.0.0.1"),
+    ],
+)
+def test_edit_router_e2e_finds_alt_host_for_mocks(edit_router_e2e, monkeypatch, host, alt):
+    """Against dev/env.sh mocks the edit-router E2E test runs without setup."""
+    monkeypatch.delenv("E2E_EDIT_ROUTER_HOST", raising=False)
+    assert edit_router_e2e._alt_host(host) == alt
+
+
+def test_e2e_tests_allow_ipv6_loopback():
+    """On macOS localhost may resolve to ::1; the E2E tests must allow it."""
+    for name in ("test_e2e_edit_router.py", "test_entities.py"):
+        text = (DEV_DIR.parent / "tests" / "e2e" / name).read_text()
+        assert '"::1"' in text, name

@@ -105,6 +105,29 @@ def _radio_band(radio_data: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+def _radios_from_iwinfo(iwinfo_infos: Dict[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Return each radio's live channel and frequency from iwinfo info, one entry per phy.
+
+    The config channel in network.wireless.status is often "auto", so iwinfo is the
+    only source of the channel the radio is actually using.
+    """
+    radios: Dict[str, Dict[str, Any]] = {}
+    for ifname, info in iwinfo_infos.items():
+        phy = info.get("phy") or ifname.split("-")[0]
+        frequency = info.get("frequency")
+        if phy in radios or not frequency:
+            continue
+        band = "2g" if frequency < 3000 else "5g" if frequency < 5925 else "6g"
+        radios[phy] = {
+            "phy": phy,
+            "band": _BAND_LABELS[band],
+            "channel": info.get("channel"),
+            "frequency_mhz": frequency,
+            "txpower_dbm": info.get("txpower"),
+        }
+    return sorted(radios.values(), key=lambda r: r["frequency_mhz"])
+
+
 class WrtManagerCoordinator(DataUpdateCoordinator):
     """Coordinate data updates from multiple OpenWrt routers."""
 
@@ -174,7 +197,14 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
         successful_auths = 0
         for i, (host, result) in enumerate(zip(self.routers.keys(), auth_results)):
             if isinstance(result, Exception):
-                _LOGGER.error("Authentication failed for %s: %s", host, result)
+                self._report_once(
+                    host,
+                    "unreachable",
+                    logging.ERROR,
+                    "Router %s is unreachable, skipping it until it recovers: %s",
+                    host,
+                    result,
+                )
                 self.sessions.pop(host, None)
             else:
                 self.sessions[host] = result
@@ -208,8 +238,19 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
 
         for i, (host, result) in enumerate(zip(self.sessions.keys(), router_data_results)):
             if isinstance(result, Exception):
-                _LOGGER.error("Data collection failed for %s: %s", host, result)
+                self._report_once(
+                    host,
+                    "unreachable",
+                    logging.ERROR,
+                    "Router %s is unreachable, skipping it until it recovers: %s",
+                    host,
+                    result,
+                )
                 continue
+
+            if (host, "unreachable") in self._reported:
+                _LOGGER.info("Router %s is reachable again", host)
+                self._clear_report(host, "unreachable")
 
             (
                 wifi_devices,
@@ -301,6 +342,12 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
             len(system_info),
         )
 
+        radios = {
+            host: router_interfaces.pop("_iwinfo_radios")
+            for host, router_interfaces in interfaces.items()
+            if "_iwinfo_radios" in router_interfaces
+        }
+
         # Extract SSID information from wireless status data
         ssid_data = self._extract_ssid_data(interfaces)
         _LOGGER.debug("Extracted SSID data: %s", ssid_data)
@@ -310,6 +357,7 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
             "system_info": system_info,
             "interfaces": interfaces,
             "ssids": ssid_data,
+            "radios": radios,
             "routers": list(self.sessions.keys()),
             "last_update": datetime.now(),
             "total_devices": len(enriched_devices),
@@ -345,7 +393,7 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
 
                 # Calculate exponential backoff delay
                 delay = base_delay * (2**attempt)
-                _LOGGER.warning(
+                _LOGGER.debug(
                     "Authentication failed for %s (attempt %d/%d): %s. Retrying in %.1f seconds",
                     host,
                     attempt + 1,
@@ -470,6 +518,9 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
                 interface_data.update(wireless_status)
             if iwinfo_ssid_map:
                 interface_data["_iwinfo_ssids"] = iwinfo_ssid_map
+            radios = _radios_from_iwinfo(iwinfo_infos)
+            if radios:
+                interface_data["_iwinfo_radios"] = radios
 
             # Smart DHCP polling - only query DHCP from known DHCP servers or untested routers
             should_try_dhcp = host in self._dhcp_routers or host not in self._tried_dhcp
@@ -521,7 +572,7 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
                 )
 
         except Exception as ex:
-            _LOGGER.error("Error collecting data from %s: %s", host, ex)
+            _LOGGER.debug("Error collecting data from %s: %s", host, ex)
             raise UpdateFailed(f"Data collection failed for {host}: {ex}")
 
         # Build IP + logical name map from interface dump

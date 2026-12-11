@@ -4,7 +4,9 @@ These tests require a running HA instance with the wrtmanager integration
 configured against mock ubus servers.
 
 Run with:
-    HA_URL=http://localhost:18123 HA_TOKEN=<token> pytest tests/e2e/ -v
+    dev/env.sh e2e
+or
+    HA_URL=http://127.0.0.1:8123 HA_TOKEN=<token> pytest tests/e2e/ -v
 """
 
 import os
@@ -16,7 +18,7 @@ pytestmark = [
         not os.environ.get("HA_TOKEN"),
         reason="E2E tests require HA_TOKEN environment variable",
     ),
-    pytest.mark.allow_hosts(["localhost", "127.0.0.1"]),
+    pytest.mark.allow_hosts(["localhost", "127.0.0.1", "::1"]),
 ]
 
 

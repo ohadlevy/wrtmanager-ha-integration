@@ -79,7 +79,7 @@ async def validate_router_connection(hass: HomeAssistant, data: dict[str, Any]) 
             verify_ssl=False,  # Assume self-signed cert during auto-detection
         )
         try:
-            session_id = await https_client.authenticate(log_failure=False)
+            session_id = await https_client.authenticate()
 
             if session_id:
                 _LOGGER.info("Auto-detected HTTPS for router %s", data[CONF_HOST])
@@ -103,9 +103,8 @@ async def validate_router_connection(hass: HomeAssistant, data: dict[str, Any]) 
     )
 
     try:
-        # Test authentication and basic ubus functionality. Failures are
-        # reported on the form and logged once below, not by the client too.
-        session_id = await ubus_client.authenticate(log_failure=False)
+        # Test authentication and basic ubus functionality
+        session_id = await ubus_client.authenticate()
 
         if not session_id:
             raise InvalidAuth("Authentication failed")

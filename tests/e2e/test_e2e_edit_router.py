@@ -6,11 +6,14 @@ duplicate entities appear. The router is restored to its original settings
 afterwards, so the environment is left as it was.
 
 The new host must reach the same router. By default the test swaps
-127.0.0.1 <-> localhost, or routers <-> mock-routers (dev/env.sh), in the first
-router's host; set E2E_EDIT_ROUTER_HOST to override.
+127.0.0.1 <-> localhost in the first router's host (works when HA reaches the
+mock servers over loopback), or routers <-> mock-routers (the two names of the
+dev/env.sh mock routers); set E2E_EDIT_ROUTER_HOST to override.
 
 Run with:
-    HA_URL=http://localhost:18123 HA_TOKEN=<token> pytest tests/e2e/test_e2e_edit_router.py -v
+    dev/env.sh e2e -k edit_router
+or
+    HA_URL=http://127.0.0.1:8123 HA_TOKEN=<token> pytest tests/e2e/test_e2e_edit_router.py -v
 """
 
 import json
@@ -20,7 +23,7 @@ from urllib.request import Request, urlopen
 
 import pytest
 
-HA_URL = os.environ.get("HA_URL", "http://localhost:18123")
+HA_URL = os.environ.get("HA_URL", "http://127.0.0.1:8123")
 HA_TOKEN = os.environ.get("HA_TOKEN", "")
 
 
@@ -29,7 +32,7 @@ pytestmark = [
         not os.environ.get("HA_TOKEN"),
         reason="E2E tests require HA_TOKEN environment variable",
     ),
-    pytest.mark.allow_hosts(["localhost", "127.0.0.1"]),
+    pytest.mark.allow_hosts(["localhost", "127.0.0.1", "::1"]),
 ]
 
 
@@ -97,16 +100,19 @@ def _wait_stable_states(ha_api, timeout=90, settle=3):
     raise AssertionError("Entities kept changing; HA did not settle")
 
 
+# Pairs of names for the same router: loopback, and the dev/env.sh mocks
+ALT_HOST_NAMES = (
+    ("127.0.0.1", "localhost"),
+    ("localhost", "127.0.0.1"),
+    ("routers", "mock-routers"),
+    ("mock-routers", "routers"),
+)
+
+
 def _alt_host(host):
     if os.environ.get("E2E_EDIT_ROUTER_HOST"):
         return os.environ["E2E_EDIT_ROUTER_HOST"]
-    pairs = (
-        ("127.0.0.1", "localhost"),
-        ("localhost", "127.0.0.1"),
-        ("routers", "mock-routers"),  # dev/env.sh compose network aliases
-        ("mock-routers", "routers"),
-    )
-    for a, b in pairs:
+    for a, b in ALT_HOST_NAMES:
         if host == a or host.startswith(f"{a}:"):
             return b + host[len(a) :]
     pytest.skip(f"Set E2E_EDIT_ROUTER_HOST to another address for {host}")
@@ -158,7 +164,9 @@ def test_edit_router_host_and_name_keeps_entities(ha_api, wrt_entry, socket_enab
         assert _router_entities(device_id) == entities_before
         states = {s["entity_id"]: s for s in ha_api("/api/states")}
         assert set(states) == set(states_before), "Entities added or lost by the edit"
-        for entity_id in entities_before:
+        # SSID sensors live on their own device; a reload used to leave them unavailable
+        ssid_sensors = {e for e in states if e.startswith("binary_sensor.") and e.endswith("_ssid")}
+        for entity_id in entities_before | ssid_sensors:
             if states_before[entity_id] != "unavailable":
                 assert states[entity_id]["state"] != "unavailable", f"{entity_id} unavailable"
     finally:

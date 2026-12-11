@@ -71,13 +71,8 @@ class UbusClient:
                 key for key in self._reported_failures if key[:2] != (service, method)
             }
 
-    async def authenticate(self, log_failure: bool = True) -> Optional[str]:
-        """Authenticate with the router and return session ID.
-
-        With log_failure=False, failures are logged at debug level only (for
-        probes where failing is expected, e.g. HTTPS auto-detection).
-        """
-        log_error = _LOGGER.error if log_failure else _LOGGER.debug
+    async def authenticate(self) -> Optional[str]:
+        """Authenticate with the router and return session ID."""
         login_request = {
             "jsonrpc": "2.0",
             "id": 1,
@@ -96,7 +91,7 @@ class UbusClient:
 
             result = response_data.get("result", [])
             if not isinstance(result, list) or len(result) == 0:
-                log_error(
+                _LOGGER.debug(
                     "Unexpected authentication response format for %s: %s", self.host, response_data
                 )
                 raise UbusAuthenticationError(
@@ -118,7 +113,7 @@ class UbusClient:
                     8: "Not supported",
                 }
                 error_msg = error_messages.get(error_code, f"Unknown error code {error_code}")
-                log_error(
+                _LOGGER.debug(
                     "Authentication failed for %s: %s (error code %s)",
                     self.host,
                     error_msg,
@@ -131,7 +126,7 @@ class UbusClient:
                 status_code, auth_data = result[0], result[1]
 
                 if status_code != 0:
-                    log_error(
+                    _LOGGER.debug(
                         "Authentication failed for %s with status code %s", self.host, status_code
                     )
                     raise UbusAuthenticationError(
@@ -139,27 +134,28 @@ class UbusClient:
                     )
 
                 if not isinstance(auth_data, dict):
-                    log_error(
+                    _LOGGER.debug(
                         "Authentication data is not a dictionary for %s: %s", self.host, auth_data
                     )
                     raise UbusAuthenticationError(f"Invalid auth data format: {auth_data}")
 
                 session_id = auth_data.get("ubus_rpc_session")
             else:
-                log_error("Unexpected result length for %s: %s", self.host, result)
+                _LOGGER.debug("Unexpected result length for %s: %s", self.host, result)
                 raise UbusAuthenticationError(f"Unexpected response format: {result}")
 
             if session_id:
                 _LOGGER.debug("Successfully authenticated with %s", self.host)
                 return session_id
             else:
-                log_error("Authentication failed for %s: No session ID in response", self.host)
+                _LOGGER.debug("Authentication failed for %s: No session ID in response", self.host)
                 raise UbusAuthenticationError("No session ID returned")
 
         except UbusAuthenticationError:
-            raise  # already logged above
+            raise
         except Exception as ex:
-            log_error("Authentication error for %s: %s", self.host, ex)
+            _LOGGER.debug("Authentication error for %s: %s", self.host, ex)
+            # Keep the cause so callers can tell "unreachable" from "rejected"
             raise UbusAuthenticationError(f"Authentication failed: {ex}") from ex
 
     async def call_ubus(
