@@ -9,6 +9,7 @@
 #   dev/env.sh status                  URL, login, token, containers
 #   dev/env.sh down                    stop everything (state kept)
 #   dev/env.sh venv                    create .venv for unit/E2E tests (Python 3.14)
+#   dev/env.sh e2e [pytest args]       run the E2E tests against this environment
 #   dev/env.sh reset                   stop and delete all HA state
 #
 # Options for `up`:
@@ -26,14 +27,16 @@ set -euo pipefail
 DEV_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STATE_DIR="$DEV_DIR/.state"
 COMPOSE_FILE="$DEV_DIR/docker-compose.yml"
-# Docker, or Podman (e.g. Podman Desktop on macOS) when Docker isn't installed.
+# Docker if its daemon is running, else Podman (e.g. Podman Desktop on
+# macOS). A Docker CLI with a stopped daemon doesn't count.
 if [[ -z "${COMPOSE:-}" ]]; then
-    if command -v docker >/dev/null 2>&1; then
+    if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
         COMPOSE="docker compose"
-    elif command -v podman >/dev/null 2>&1; then
+    elif command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1; then
         COMPOSE="podman compose"
     else
-        echo "Docker or Podman is required." >&2
+        echo "Neither Docker nor Podman is running." >&2
+        echo "Start Docker Desktop, or run 'podman machine start' for Podman." >&2
         exit 1
     fi
 fi
@@ -56,7 +59,7 @@ compose() {
 }
 
 usage() {
-    sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
@@ -70,9 +73,7 @@ print_status() {
     if [[ -f "$STATE_DIR/token" ]]; then
         echo "API token:      $STATE_DIR/token"
         echo ""
-        echo "E2E tests:"
-        echo "  HA_URL=http://localhost:$HA_PORT HA_TOKEN=\$(cat dev/.state/token) \\"
-        echo "    .venv/bin/python -m pytest tests/e2e -v -p no:cacheprovider"
+        echo "E2E tests:      dev/env.sh e2e"
     fi
 }
 
@@ -172,6 +173,24 @@ cmd_down() {
 
 # The unit tests need the HA version CI pins, which needs Python 3.14.
 # uv fetches that Python itself; otherwise python3.14 must be installed.
+# Run the E2E tests against this environment. 127.0.0.1, not localhost: on
+# macOS localhost can resolve to ::1 first.
+cmd_e2e() {
+    local repo
+    repo="$(cd "$DEV_DIR/.." && pwd)"
+    if [[ ! -f "$STATE_DIR/token" ]]; then
+        echo "No environment yet: run 'dev/env.sh up' first." >&2
+        exit 1
+    fi
+    if [[ ! -x "$repo/.venv/bin/python" ]]; then
+        echo "No .venv yet: run 'dev/env.sh venv' first." >&2
+        exit 1
+    fi
+    cd "$repo"
+    HA_URL="http://127.0.0.1:$HA_PORT" HA_TOKEN="$(cat "$STATE_DIR/token")" \
+        PYTHONPATH=. .venv/bin/python -m pytest tests/e2e -v -p no:cacheprovider "$@"
+}
+
 cmd_venv() {
     local repo
     repo="$(cd "$DEV_DIR/.." && pwd)"
@@ -211,6 +230,7 @@ case "$command" in
     down) cmd_down ;;
     reset) cmd_reset ;;
     venv) cmd_venv ;;
+    e2e) cmd_e2e "$@" ;;
     -h|--help|help) usage ;;
     *) echo "Unknown command: $command" >&2; usage 1 ;;
 esac

@@ -7,10 +7,13 @@ afterwards, so the environment is left as it was.
 
 The new host must reach the same router. By default the test swaps
 127.0.0.1 <-> localhost in the first router's host (works when HA reaches the
-mock servers over loopback); set E2E_EDIT_ROUTER_HOST to override.
+mock servers over loopback), or routers <-> mock-routers (the two names of the
+dev/env.sh mock routers); set E2E_EDIT_ROUTER_HOST to override.
 
 Run with:
-    HA_URL=http://localhost:18123 HA_TOKEN=<token> pytest tests/e2e/test_e2e_edit_router.py -v
+    dev/env.sh e2e -k edit_router
+or
+    HA_URL=http://127.0.0.1:8123 HA_TOKEN=<token> pytest tests/e2e/test_e2e_edit_router.py -v
 """
 
 import json
@@ -20,7 +23,7 @@ from urllib.request import Request, urlopen
 
 import pytest
 
-HA_URL = os.environ.get("HA_URL", "http://localhost:18123")
+HA_URL = os.environ.get("HA_URL", "http://127.0.0.1:8123")
 HA_TOKEN = os.environ.get("HA_TOKEN", "")
 
 
@@ -29,7 +32,7 @@ pytestmark = [
         not os.environ.get("HA_TOKEN"),
         reason="E2E tests require HA_TOKEN environment variable",
     ),
-    pytest.mark.allow_hosts(["localhost", "127.0.0.1"]),
+    pytest.mark.allow_hosts(["localhost", "127.0.0.1", "::1"]),
 ]
 
 
@@ -83,10 +86,19 @@ def _wait_loaded(ha_api, entry_id, timeout=60):
     raise AssertionError(f"Config entry not loaded after edit, state={state}")
 
 
+# Pairs of names for the same router: loopback, and the dev/env.sh mocks
+ALT_HOST_NAMES = (
+    ("127.0.0.1", "localhost"),
+    ("localhost", "127.0.0.1"),
+    ("routers", "mock-routers"),
+    ("mock-routers", "routers"),
+)
+
+
 def _alt_host(host):
     if os.environ.get("E2E_EDIT_ROUTER_HOST"):
         return os.environ["E2E_EDIT_ROUTER_HOST"]
-    for a, b in (("127.0.0.1", "localhost"), ("localhost", "127.0.0.1")):
+    for a, b in ALT_HOST_NAMES:
         if host == a or host.startswith(f"{a}:"):
             return b + host[len(a) :]
     pytest.skip(f"Set E2E_EDIT_ROUTER_HOST to another address for {host}")
