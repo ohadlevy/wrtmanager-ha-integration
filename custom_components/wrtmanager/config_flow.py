@@ -253,17 +253,17 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return OptionsFlowHandler(config_entry)
 
     async def async_step_add_to_existing(
-        self,
-        existing_entry: config_entries.ConfigEntry | None = None,
-        user_input: dict[str, Any] | None = None,
+        self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Add router to existing WrtManager configuration."""
-        # Get the existing entry if not provided
-        if existing_entry is None:
-            existing_entries = self._async_current_entries()
-            if not existing_entries:
-                return self.async_abort(reason="no_existing_entry")
-            existing_entry = existing_entries[0]
+        """Add router to existing WrtManager configuration.
+
+        HA calls a step with the submitted form as its only argument, so the
+        existing entry is looked up here rather than passed in.
+        """
+        existing_entries = self._async_current_entries()
+        if not existing_entries:
+            return self.async_abort(reason="no_existing_entry")
+        existing_entry = existing_entries[0]
 
         errors = {}
 
@@ -300,16 +300,13 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     plural = "s" if router_count > 1 else ""
                     new_title = f"WrtManager ({router_count} router{plural})"
 
-                    self.hass.config_entries.async_update_entry(
-                        existing_entry, data=new_data, title=new_title
-                    )
-
-                    # Reload the integration to apply new router
-                    await self.hass.config_entries.async_reload(existing_entry.entry_id)
-
-                    return self.async_create_entry(
-                        title="Router Added",
-                        data={},  # Empty data since we're not creating a new entry
+                    # Update and reload the existing entry, then end the flow
+                    # without creating a second (empty) config entry.
+                    return self.async_update_reload_and_abort(
+                        existing_entry,
+                        data=new_data,
+                        title=new_title,
+                        reason="router_added",
                     )
 
             except CannotConnect:
@@ -350,7 +347,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         existing_entries = self._async_current_entries()
         if existing_entries:
             # If there's already a WrtManager entry, redirect to add router flow
-            return await self.async_step_add_to_existing(existing_entries[0], user_input)
+            return await self.async_step_add_to_existing(user_input)
 
         errors: dict[str, str] = {}
         description_placeholders = {}

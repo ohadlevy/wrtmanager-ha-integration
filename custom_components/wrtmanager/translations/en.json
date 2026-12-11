@@ -54,7 +54,8 @@
     "abort": {
       "already_configured": "This router is already configured.",
       "single_instance_allowed": "Only one WrtManager instance is allowed.",
-      "no_existing_entry": "No existing WrtManager configuration found. Please add your first router through the initial setup."
+      "no_existing_entry": "No existing WrtManager configuration found. Please add your first router through the initial setup.",
+      "router_added": "Router added to your existing WrtManager configuration."
     }
   },
   "options": {
