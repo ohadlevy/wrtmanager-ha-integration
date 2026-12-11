@@ -77,23 +77,25 @@ This script will:
 
 ### Step 2: Install Integration via HACS
 
-**Note**: WrtManager is currently available as a custom repository in HACS while we prepare for official submission.
-
-#### Option A: HACS Custom Repository (Current)
+#### Option A: HACS Default Repository
+Once WrtManager is accepted into the HACS default list:
 1. Open HACS in Home Assistant
-2. Go to "Integrations"
-3. Click the **three dots (⋮)** in the top right corner
-4. Select **"Custom repositories"**
-5. Add repository URL: `https://github.com/ohadlevy/wrtmanager-ha-integration`
-6. Set Category: **"Integration"**
-7. Click **"Add"**
-8. **Restart Home Assistant** (required for custom repository detection)
-9. Return to HACS → Integrations
-10. Search for **"WrtManager"** and click **"Download"**
-11. **Restart Home Assistant** again after installation
+2. Search for **"WrtManager"** and click **"Download"**
+3. **Restart Home Assistant**
 
-#### Option B: Official HACS Repository (Coming Soon)
-Once submitted to the official HACS repository, you'll be able to find WrtManager directly in the HACS integration list without adding a custom repository.
+Until then, use Option B.
+
+#### Option B: HACS Custom Repository
+1. Open HACS in Home Assistant
+2. Click the **three dots (⋮)** in the top right corner
+3. Select **"Custom repositories"**
+4. Add repository URL: `https://github.com/ohadlevy/wrtmanager-ha-integration`
+5. Set Type: **"Integration"**
+6. Click **"Add"**
+7. Search for **"WrtManager"** and click **"Download"**
+8. **Restart Home Assistant**
+
+HACS installs the latest stable release. Release candidates (`-rc.N`) are published as GitHub prereleases; to try one, open WrtManager in HACS, choose **Redownload**, and pick the version.
 
 ### Step 3: Configure Integration
 
