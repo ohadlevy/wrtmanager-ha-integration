@@ -168,7 +168,7 @@ jobs:
         exit ${EXIT_CODE:-0}
 
     - name: Upload bandit results
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       if: always()
       with:
         name: bandit-results
@@ -236,7 +236,7 @@ jobs:
       run: python -m build
 
     - name: Upload build artifacts
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: build-artifacts
         path: dist/
