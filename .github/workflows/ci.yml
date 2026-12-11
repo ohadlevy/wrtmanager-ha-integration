@@ -15,7 +15,7 @@ on:
       - 'LICENSE'
 
 env:
-  PYTHON_VERSION: "3.12"  # HA 2025+ standard
+  PYTHON_VERSION: "3.13"  # HA 2025.2+ requires Python 3.13
 
 jobs:
   test:
