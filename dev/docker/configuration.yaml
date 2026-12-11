@@ -1,0 +1,10 @@
+# Home Assistant config for the local dev environment (dev/env.sh).
+default_config:
+
+lovelace:
+  mode: storage
+
+logger:
+  default: info
+  logs:
+    custom_components.wrtmanager: debug

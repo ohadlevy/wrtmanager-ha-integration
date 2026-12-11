@@ -16,6 +16,11 @@
 - Do NOT explore `dev/` scripts to understand infrastructure — it is already set up for you
 - Read a file ONCE, do not re-read the same file multiple times
 
+## Local Test Environment (Docker, works on macOS)
+`dev/env.sh up` starts HA (pinned to the CI release) + mock routers, onboarded and
+configured; `dev/env.sh up --real <ip>` uses real routers. Token for E2E tests is in
+`dev/.state/token`. Details: `dev/README.md`.
+
 ## Autonomous Issue Pipeline
 
 ### Quick start: work on an issue

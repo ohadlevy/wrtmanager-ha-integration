@@ -41,6 +41,17 @@ make dev-check
 make dev-fix
 ```
 
+### Try It in a Real Home Assistant
+
+```bash
+dev/env.sh up                        # HA + mock OpenWrt routers (Docker)
+dev/env.sh up --real 192.168.1.1     # or against your own router
+dev/env.sh restart                   # reload after code changes
+```
+
+Then open http://localhost:8123 (login `wrt` / `wrt-test-123`). See
+[dev/README.md](dev/README.md) for options, E2E tests and OpenWrt VMs on Proxmox.
+
 ### Step-by-Step Development Process
 
 1. **Create a feature branch**:

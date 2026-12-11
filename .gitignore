@@ -177,3 +177,6 @@ latest
 # Node (Playwright)
 node_modules/
 package-lock.json
+
+# Local dev environment (dev/env.sh)
+dev/.state/
