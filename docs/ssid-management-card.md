@@ -48,10 +48,9 @@ No configuration needed — the card auto-discovers all global SSID sensors.
 
 ### No SSIDs visible in the card
 
-- **Dump AP mode**: Routers in dump/dumb AP mode cannot expose wireless status via ubus. Only routers running as a full OpenWrt router (with ubus accessible) show SSIDs. Check the HA logs for "wireless status unavailable".
+- **Dump AP mode**: Routers in dump/dumb AP mode cannot expose wireless status via ubus. Only routers running as a full OpenWrt router (with ubus accessible) show SSIDs. Check the HA logs for "No wireless SSID data available".
 - **Integration not connected**: Verify the WrtManager integration is configured and routers are reachable.
 - **ubus ACL**: Error `-32002` in HA logs means ubus access is denied. The router's ACL must allow the WrtManager user to call `network.wireless.status`.
-- **OpenWrt 25.12+**: `network.wireless.status` can't be called over HTTP on these versions, so the integration reads wireless status through `luci-rpc.getWirelessDevices` instead. This needs the `rpcd-mod-luci` package (installed with LuCI) and an ACL entry for that method. Re-run `scripts/setup_openwrt_ha_integration.sh` to add both.
 
 ### Device count shows 0
 

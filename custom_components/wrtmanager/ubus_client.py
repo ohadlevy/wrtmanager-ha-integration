@@ -12,9 +12,6 @@ import aiohttp
 
 _LOGGER = logging.getLogger(__name__)
 
-# ubus status code (libubus enum ubus_msg_status)
-UBUS_STATUS_INVALID_ARGUMENT = 2
-
 
 class UbusClientError(Exception):
     """Base exception for ubus client."""
@@ -54,14 +51,9 @@ class UbusClient:
         protocol = "https" if use_https else "http"
         self.base_url = f"{protocol}://{host}/ubus"
         self._session: Optional[aiohttp.ClientSession] = None
-        # Status code of the most recent failed ubus call (None after a success)
-        self.last_error_code: Optional[int] = None
         # Failures already reported at WARNING, keyed by (service, method, code).
         # Repeats are logged at DEBUG until the call succeeds again.
         self._reported_failures: set[tuple[str, str, Any]] = set()
-        # Set once network.wireless.status is known to reject HTTP calls
-        # (OpenWrt 25.12+, where the wireless object is implemented in ucode).
-        self._use_luci_wireless = False
 
     def _log_failure(self, service: str, method: str, code: Any, msg: str, *args: Any) -> None:
         """Log a failed ubus call at WARNING the first time, DEBUG on repeats."""
@@ -164,19 +156,9 @@ class UbusClient:
             raise UbusAuthenticationError(f"Authentication failed: {ex}")
 
     async def call_ubus(
-        self,
-        session_id: str,
-        service: str,
-        method: str,
-        params: Dict[str, Any],
-        quiet_codes: Optional[frozenset[int]] = None,
+        self, session_id: str, service: str, method: str, params: Dict[str, Any]
     ) -> Optional[Dict[str, Any]]:
-        """Make a ubus call and return the result.
-
-        Status codes listed in quiet_codes are logged at DEBUG only; the caller
-        handles them (e.g. by trying a fallback). The status code of a failed
-        call is kept in last_error_code.
-        """
+        """Make a ubus call and return the result."""
         request_data = {
             "jsonrpc": "2.0",
             "id": secrets.randbelow(900) + 100,
@@ -184,7 +166,6 @@ class UbusClient:
             "params": [session_id, service, method, params],
         }
 
-        self.last_error_code = None
         try:
             response_data = await self._make_request(request_data)
             result = response_data.get("result")
@@ -195,7 +176,6 @@ class UbusClient:
                     self._clear_failures(service, method)
                     return result[1]  # Return the data part
                 else:
-                    self.last_error_code = status_code
                     self._log_failure(
                         service,
                         method,
@@ -211,7 +191,6 @@ class UbusClient:
             elif result and len(result) == 1:
                 # Single element result: status code only, no data payload
                 error_code = result[0]
-                self.last_error_code = error_code or None
                 if error_code == 0:
                     # Success with no data (e.g. hostapd del_client)
                     self._clear_failures(service, method)
@@ -227,11 +206,6 @@ class UbusClient:
                         "ubus call %s.%s: permission denied (code 6) - normal for dump APs",
                         service,
                         method,
-                    )
-                    return None
-                elif quiet_codes and error_code in quiet_codes:
-                    _LOGGER.debug(
-                        "ubus call %s.%s returned error code %s", service, method, error_code
                     )
                     return None
                 else:
@@ -252,7 +226,6 @@ class UbusClient:
                 error = response_data.get("error", {})
                 error_code = error.get("code")
                 error_message = error.get("message", "Unknown")
-                self.last_error_code = error_code
 
                 if error_code == -32000:
                     # "Object not found" - normal for dump APs and missing services
@@ -413,32 +386,8 @@ class UbusClient:
         return result if result else None
 
     async def get_wireless_status(self, session_id: str) -> Optional[Dict[str, Any]]:
-        """Get wireless radio status (radios -> config + interfaces).
-
-        On OpenWrt 25.12+ the network.wireless object is implemented in ucode,
-        which rejects the ubus_rpc_session argument uhttpd adds to every HTTP
-        call, so network.wireless.status always fails with "Invalid argument".
-        In that case use luci-rpc.getWirelessDevices, which calls the same
-        method from inside the router and returns the same structure.
-        """
-        if not self._use_luci_wireless:
-            result = await self.call_ubus(
-                session_id,
-                "network.wireless",
-                "status",
-                {},
-                quiet_codes=frozenset({UBUS_STATUS_INVALID_ARGUMENT}),
-            )
-            if self.last_error_code != UBUS_STATUS_INVALID_ARGUMENT:
-                return result if result else None
-            _LOGGER.info(
-                "network.wireless.status is not callable over HTTP on %s "
-                "(OpenWrt 25.12+); using luci-rpc.getWirelessDevices instead",
-                self.host,
-            )
-            self._use_luci_wireless = True
-
-        result = await self.call_ubus(session_id, "luci-rpc", "getWirelessDevices", {})
+        """Get wireless interface status."""
+        result = await self.call_ubus(session_id, "network.wireless", "status", {})
         return result if result else None
 
     async def get_system_board(self, session_id: str) -> Optional[Dict[str, Any]]:

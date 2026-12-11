@@ -1,8 +1,9 @@
-"""Tests for OpenWrt 25.12+ wireless status fallback and per-poll log de-duplication.
+"""Tests for per-poll log de-duplication (issue #159).
 
 On OpenWrt 25.12 network.wireless is implemented in ucode, which rejects the
 ubus_rpc_session argument uhttpd injects, so network.wireless.status returns
-ubus status 2 (Invalid argument) on every HTTP call (issue #159).
+ubus status 2 (Invalid argument) on every HTTP call. That used to log two
+warnings per router on every poll.
 """
 
 import importlib.util
@@ -46,68 +47,31 @@ def _warnings(caplog, logger):
     return [r for r in caplog.records if r.name == logger and r.levelno >= logging.WARNING]
 
 
-class TestWirelessStatusFallback:
+class TestOpenWrt2512WirelessStatus:
     @pytest.mark.asyncio
-    async def test_invalid_argument_falls_back_to_luci_rpc(self, caplog):
+    async def test_invalid_argument_warns_once_across_polls(self, caplog):
         make_request, calls = _responder(
-            {
-                ("network.wireless", "status"): {"jsonrpc": "2.0", "id": 1, "result": [2]},
-                ("luci-rpc", "getWirelessDevices"): {"jsonrpc": "2.0", "result": [0, RADIOS]},
-            }
+            {("network.wireless", "status"): {"jsonrpc": "2.0", "id": 1, "result": [2]}}
         )
         with patch.object(UbusClient, "_make_request", make_request):
             client = UbusClient("192.168.1.1")
             with caplog.at_level(logging.DEBUG):
-                first = await client.get_wireless_status("sid")
-                second = await client.get_wireless_status("sid")
+                results = [await client.get_wireless_status("sid") for _ in range(5)]
 
-        assert first == RADIOS
-        assert second == RADIOS
-        # network.wireless.status is only probed once; later polls go straight to luci-rpc
-        assert calls == [
-            ("network.wireless", "status"),
-            ("luci-rpc", "getWirelessDevices"),
-            ("luci-rpc", "getWirelessDevices"),
-        ]
-        assert _warnings(caplog, UBUS_LOGGER) == []
+        assert results == [None] * 5
+        assert calls == [("network.wireless", "status")] * 5
+        warnings = _warnings(caplog, UBUS_LOGGER)
+        assert len(warnings) == 1
+        assert "network.wireless.status failed with error code 2" in warnings[0].getMessage()
 
     @pytest.mark.asyncio
-    async def test_working_network_wireless_status_is_used_directly(self):
-        make_request, calls = _responder(
-            {("network.wireless", "status"): {"jsonrpc": "2.0", "result": [0, RADIOS]}}
-        )
-        with patch.object(UbusClient, "_make_request", make_request):
-            client = UbusClient("192.168.1.1")
-            assert await client.get_wireless_status("sid") == RADIOS
-            assert await client.get_wireless_status("sid") == RADIOS
-
-        assert calls == [("network.wireless", "status")] * 2
-
-    @pytest.mark.asyncio
-    async def test_other_errors_do_not_switch_to_luci_rpc(self):
-        make_request, calls = _responder(
+    async def test_access_denied_warns_once(self, caplog):
+        make_request, _ = _responder(
             {
                 ("network.wireless", "status"): {
                     "jsonrpc": "2.0",
-                    "error": {"code": -32000, "message": "Object not found"},
-                }
-            }
-        )
-        with patch.object(UbusClient, "_make_request", make_request):
-            client = UbusClient("192.168.1.1")
-            assert await client.get_wireless_status("sid") is None
-
-        assert calls == [("network.wireless", "status")]
-
-    @pytest.mark.asyncio
-    async def test_luci_rpc_access_denied_warns_once(self, caplog):
-        make_request, _ = _responder(
-            {
-                ("network.wireless", "status"): {"jsonrpc": "2.0", "result": [2]},
-                ("luci-rpc", "getWirelessDevices"): {
-                    "jsonrpc": "2.0",
                     "error": {"code": -32002, "message": "Access denied"},
-                },
+                }
             }
         )
         with patch.object(UbusClient, "_make_request", make_request):
@@ -118,7 +82,7 @@ class TestWirelessStatusFallback:
 
         warnings = _warnings(caplog, UBUS_LOGGER)
         assert len(warnings) == 1
-        assert "luci-rpc.getWirelessDevices access denied" in warnings[0].getMessage()
+        assert "access denied" in warnings[0].getMessage()
 
 
 class TestUbusFailureLogOnce:
@@ -132,7 +96,6 @@ class TestUbusFailureLogOnce:
                     await client.call_ubus("sid", "iwinfo", "devices", {})
 
         assert len(_warnings(caplog, UBUS_LOGGER)) == 1
-        assert client.last_error_code == 4
 
     @pytest.mark.asyncio
     async def test_failure_warns_again_after_recovery(self, caplog):
@@ -247,10 +210,10 @@ class TestAgainstMockRouters:
     """End-to-end through UbusClient against the dev mock routers.
 
     In the default scenario router3 emulates OpenWrt 25.12 (ucode_wireless) and
-    router2 emulates 23.05, so the dev environment exercises both paths.
+    router2 emulates 23.05.
     """
 
-    async def _wireless_status(self, router, caplog):
+    async def _poll_wireless_status(self, router, caplog):
         async def make_request(self, request_data):
             return router.handle_request(request_data)
 
@@ -258,26 +221,24 @@ class TestAgainstMockRouters:
             client = UbusClient("mock")
             session_id = await client.authenticate()
             with caplog.at_level(logging.DEBUG):
-                results = [await client.get_wireless_status(session_id) for _ in range(3)]
-        return client, results
+                return [await client.get_wireless_status(session_id) for _ in range(3)]
 
     @pytest.mark.asyncio
-    async def test_openwrt_25_12_router_uses_luci_rpc(self, caplog):
+    async def test_openwrt_25_12_router_warns_once(self, caplog):
         router, config = _load_mock_router("router3")
         assert config["ucode_wireless"] is True
 
-        client, results = await self._wireless_status(router, caplog)
+        results = await self._poll_wireless_status(router, caplog)
 
-        assert results == [config["wireless_status"]] * 3
-        assert client._use_luci_wireless is True
-        assert _warnings(caplog, UBUS_LOGGER) == []
+        assert results == [None] * 3
+        assert len(_warnings(caplog, UBUS_LOGGER)) == 1
 
     @pytest.mark.asyncio
-    async def test_older_router_keeps_network_wireless_status(self, caplog):
+    async def test_older_router_returns_wireless_status(self, caplog):
         router, config = _load_mock_router("router2")
         assert not config.get("ucode_wireless")
 
-        client, results = await self._wireless_status(router, caplog)
+        results = await self._poll_wireless_status(router, caplog)
 
         assert results == [config["wireless_status"]] * 3
-        assert client._use_luci_wireless is False
+        assert _warnings(caplog, UBUS_LOGGER) == []

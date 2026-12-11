@@ -6,7 +6,6 @@ permissions for wired client detection (network.interface.dump, luci-rpc.getHost
 
 import json
 import os
-import subprocess
 
 SCRIPT_PATH = os.path.join(
     os.path.dirname(__file__),
@@ -16,21 +15,6 @@ SCRIPT_PATH = os.path.join(
 )
 
 
-def _eval_luci_rpc_permission(script_content: str, dhcp_enabled: bool) -> str:
-    """Run the script's LUCI_RPC_PERMISSION if/else block in bash and return the value."""
-    start = script_content.find('if [[ "$DHCP_ENABLED" == "yes" ]]; then')
-    end = script_content.find("\nfi\n", start) + len("\nfi\n")
-    block = script_content[start:end]
-    result = subprocess.run(
-        ["bash", "-c", block + 'printf "%s" "$LUCI_RPC_PERMISSION" >&2'],
-        env={"DHCP_ENABLED": "yes" if dhcp_enabled else "no", "PATH": os.environ["PATH"]},
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return result.stderr
-
-
 def _extract_acl_json(dhcp_enabled: bool) -> dict:
     """Run the script's ACL generation logic and return parsed JSON.
 
@@ -38,11 +22,14 @@ def _extract_acl_json(dhcp_enabled: bool) -> dict:
     controlled DHCP_ENABLED and LUCI_RPC_PERMISSION variables, writing the
     result to a temp file instead of via SSH.
     """
+    if dhcp_enabled:
+        luci_rpc_permission = ',\n                "luci-rpc": [ "getDHCPLeases", "getHostHints" ]'
+    else:
+        luci_rpc_permission = ""
+
     # Read the script and extract the heredoc ACL template
     with open(SCRIPT_PATH) as f:
         script_content = f.read()
-
-    luci_rpc_permission = _eval_luci_rpc_permission(script_content, dhcp_enabled)
 
     # Extract just the cat heredoc block that writes the ACL JSON
     start = script_content.find("cat > /usr/share/rpcd/acl.d/hass.json << 'EOF'")
@@ -134,25 +121,6 @@ class TestAclDhcpPermissions:
         assert "luci-rpc" in ubus
         assert "getHostHints" in ubus["luci-rpc"]
 
-    def test_luci_rpc_dhcp_methods_absent_when_no_dhcp(self):
+    def test_luci_rpc_absent_when_no_dhcp(self):
         ubus = _get_read_ubus(self.acl_no_dhcp)
-        assert "getDHCPLeases" not in ubus["luci-rpc"]
-        assert "getHostHints" not in ubus["luci-rpc"]
-
-
-class TestAclWirelessDevices:
-    """luci-rpc.getWirelessDevices is the wireless status source on OpenWrt 25.12+."""
-
-    def test_get_wireless_devices_without_dhcp(self):
-        ubus = _get_read_ubus(_extract_acl_json(dhcp_enabled=False))
-        assert ubus["luci-rpc"] == ["getWirelessDevices"]
-
-    def test_get_wireless_devices_with_dhcp(self):
-        ubus = _get_read_ubus(_extract_acl_json(dhcp_enabled=True))
-        assert "getWirelessDevices" in ubus["luci-rpc"]
-        assert "getDHCPLeases" in ubus["luci-rpc"]
-        assert "getHostHints" in ubus["luci-rpc"]
-
-    def test_rpcd_mod_luci_installed_on_apk(self):
-        with open(SCRIPT_PATH) as f:
-            assert "apk info -e rpcd-mod-luci" in f.read()
+        assert "luci-rpc" not in ubus

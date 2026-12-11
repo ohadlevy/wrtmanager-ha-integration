@@ -99,8 +99,6 @@ PACKAGES_NEEDED=$(run_on_router "
     if [ '$PKG_MANAGER' = 'apk' ]; then
         apk info -e rpcd-mod-file >/dev/null 2>&1 || missing_packages=\$missing_packages' rpcd-mod-file'
         apk info -e uhttpd-mod-ubus >/dev/null 2>&1 || missing_packages=\$missing_packages' uhttpd-mod-ubus'
-        # apk means OpenWrt 25.12+, where wireless status is only readable via luci-rpc
-        apk info -e rpcd-mod-luci >/dev/null 2>&1 || missing_packages=\$missing_packages' rpcd-mod-luci'
     else
         opkg list-installed | grep -q '^rpcd-mod-file ' || missing_packages=\$missing_packages' rpcd-mod-file'
         opkg list-installed | grep -q '^uhttpd-mod-ubus ' || missing_packages=\$missing_packages' uhttpd-mod-ubus'
@@ -194,17 +192,13 @@ DHCP_ENABLED=$(run_on_router "
     uci show dhcp 2>/dev/null | grep -E 'dhcp\\..*=dhcp' >/dev/null && echo 'yes' || echo 'no'
 ")
 
-# luci-rpc.getWirelessDevices is needed on every router: on OpenWrt 25.12+
-# network.wireless.status can't be called over HTTP, so wireless status is read
-# through luci-rpc instead.
 if [[ "$DHCP_ENABLED" == "yes" ]]; then
-    echo "DHCP detected - configuring full permissions including luci-rpc DHCP methods"
+    echo "DHCP detected - configuring full permissions including luci-rpc"
     LUCI_RPC_PERMISSION=',
-                "luci-rpc": [ "getDHCPLeases", "getHostHints", "getWirelessDevices" ]'
+                "luci-rpc": [ "getDHCPLeases", "getHostHints" ]'
 else
-    echo "No DHCP detected - configuring basic permissions"
-    LUCI_RPC_PERMISSION=',
-                "luci-rpc": [ "getWirelessDevices" ]'
+    echo "No DHCP detected - configuring basic permissions without luci-rpc"
+    LUCI_RPC_PERMISSION=''
 fi
 
 run_on_router "
