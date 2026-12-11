@@ -1,0 +1,76 @@
+# Local Home Assistant + mock OpenWrt routers. Use dev/env.sh rather than
+# calling this directly; it picks mock vs real-router mode for you.
+# The project name (wrtmanager-dev) is set by env.sh: a top-level `name:`
+# breaks Compose < 2.3.
+
+# The HA image already ships Python and aiohttp, so the mock routers and the
+# setup job reuse it: one image to download, nothing to build.
+x-ha-image: &ha-image ${HA_IMAGE:-ghcr.io/home-assistant/home-assistant}:${HA_VERSION:-stable}
+x-python: &python
+  image: *ha-image
+  entrypoint: ["python3"]
+  working_dir: /dev-tools
+
+services:
+  homeassistant:
+    image: *ha-image
+    ports:
+      - "${HA_PORT:-8123}:8123"
+    environment:
+      TZ: UTC
+    volumes:
+      - ./.state/ha-config:/config
+      - ./docker/configuration.yaml:/config/configuration.yaml:ro
+      - ../custom_components/wrtmanager:/config/custom_components/wrtmanager:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "-o", "/dev/null", "http://localhost:8123/manifest.json"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+
+  # Three (or more, per scenario) fake routers on routers:18001, :18002, ...
+  routers:
+    <<: *python
+    profiles: ["mock"]
+    command:
+      - mock_ubus_server.py
+      - --scenario
+      - ${SCENARIO:-scenarios/default.json}
+      - --base-port
+      - "18001"
+      - --port-file
+      - /state/routers.json
+      - --router-host
+      - routers
+    networks:
+      default:
+        # Second name for the same routers, so tests can change a router's host
+        aliases: [mock-routers]
+    volumes:
+      - ./:/dev-tools:ro
+      - ./.state:/state
+
+  # Onboards HA (user wrt / wrt-test-123), adds the integration with every
+  # router, creates the dashboard, and writes an API token to .state/token.
+  # It waits for HA and the mock port file itself, so it has no depends_on
+  # (older Compose versions reject optional dependencies).
+  setup:
+    <<: *python
+    environment:
+      ROUTER_HOSTS: ${ROUTER_HOSTS:-}
+      ROUTER_USERNAME: ${ROUTER_USERNAME:-}
+      ROUTER_PASSWORD: ${ROUTER_PASSWORD:-}
+    command:
+      - setup-ha.py
+      - --ha-url
+      - http://homeassistant:8123
+      - --mock-port-file
+      - /state/routers.json
+      - --wait-for-port-file
+      - "60"
+      - --token-file
+      - /state/token
+    volumes:
+      - ./:/dev-tools:ro
+      - ./.state:/state

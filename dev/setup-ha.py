@@ -16,6 +16,8 @@ import argparse
 import asyncio
 import json
 import logging
+import os
+import ssl
 import sys
 import time
 from pathlib import Path
@@ -146,54 +148,15 @@ def onboard_ha(ha_url: str) -> str | None:
     return token
 
 
-def exchange_auth_code(ha_url: str, auth_code: str) -> str | None:
-    """Exchange auth code for access token."""
-    data = f"grant_type=authorization_code&code={auth_code}&client_id={ha_url}".encode()
-    req = Request(
-        f"{ha_url}/auth/token",
-        data=data,
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
-        method="POST",
-    )
+def exchange_auth_code(ha_url: str, auth_code: str, client_id: str | None = None) -> str | None:
+    """Exchange an auth code for a token, preferring a long-lived one.
 
-    try:
-        with urlopen(req, timeout=10) as resp:
-            result = json.loads(resp.read().decode())
-            access_token = result.get("access_token")
-            if access_token:
-                _LOGGER.info("Got access token")
-
-                # Try to create a long-lived token (works on HA 2024.2+)
-                try:
-                    ll_req = Request(
-                        f"{ha_url}/auth/long_lived_access_token",
-                        data=json.dumps({"client_name": "wrt-e2e-test", "lifespan": 365}).encode(),
-                        headers={
-                            "Content-Type": "application/json",
-                            "Authorization": f"Bearer {access_token}",
-                        },
-                        method="POST",
-                    )
-                    with urlopen(ll_req, timeout=10) as ll_resp:
-                        ll_token = json.loads(ll_resp.read().decode())
-                        if isinstance(ll_token, str):
-                            _LOGGER.info("Created long-lived access token")
-                            return ll_token
-                except Exception:
-                    _LOGGER.debug("Long-lived token creation not available, using regular token")
-
-                return access_token
-    except Exception as e:
-        _LOGGER.error("Token exchange failed: %s", e)
-    return None
-
-
-def get_auth_token(ha_url: str) -> str | None:
-    """Try to authenticate with default credentials."""
-    # Use HA auth flow
+    A plain access token expires after 30 minutes, which is too short for a
+    dev environment that stays up for days, so a long-lived token is created
+    when possible.
+    """
     data = (
-        f"grant_type=password&username={DEFAULT_USER}"
-        f"&password={DEFAULT_PASSWORD}&client_id={ha_url}"
+        f"grant_type=authorization_code&code={auth_code}&client_id={client_id or ha_url}"
     ).encode()
     req = Request(
         f"{ha_url}/auth/token",
@@ -204,10 +167,81 @@ def get_auth_token(ha_url: str) -> str | None:
 
     try:
         with urlopen(req, timeout=10) as resp:
-            result = json.loads(resp.read().decode())
-            return result.get("access_token")
-    except HTTPError as e:
-        _LOGGER.error("Auth failed (HTTP %d) - HA may need onboarding", e.code)
+            access_token = json.loads(resp.read().decode()).get("access_token")
+    except Exception as e:  # pylint: disable=broad-except
+        _LOGGER.error("Token exchange failed: %s", e)
+        return None
+
+    if not access_token:
+        return None
+    _LOGGER.info("Got access token")
+    long_lived = create_long_lived_token(ha_url, access_token)
+    if long_lived:
+        _LOGGER.info("Created long-lived access token")
+        return long_lived
+    _LOGGER.warning("Using a short-lived access token (expires in 30 minutes)")
+    return access_token
+
+
+def get_auth_token(ha_url: str) -> str | None:
+    """Log in with the default credentials through HA's login flow.
+
+    HA's /auth/token does not accept a password grant, so this walks the same
+    login flow the frontend uses and exchanges the resulting code.
+    """
+    try:
+        flow = api_request(
+            f"{ha_url}/auth/login_flow",
+            {
+                "client_id": f"{ha_url}/",
+                "handler": ["homeassistant", None],
+                "redirect_uri": f"{ha_url}/",
+            },
+        )
+        result = api_request(
+            f"{ha_url}/auth/login_flow/{flow['flow_id']}",
+            {"username": DEFAULT_USER, "password": DEFAULT_PASSWORD, "client_id": f"{ha_url}/"},
+        )
+    except (HTTPError, URLError, KeyError, TypeError) as e:
+        _LOGGER.error("Login failed - HA may need onboarding: %s", e)
+        return None
+
+    if not result or result.get("type") != "create_entry":
+        _LOGGER.error("Login rejected: %s", result)
+        return None
+    return exchange_auth_code(ha_url, result["result"], client_id=f"{ha_url}/")
+
+
+def create_long_lived_token(ha_url: str, access_token: str) -> str | None:
+    """Create a long-lived access token (a websocket-only command in HA)."""
+    try:
+        import aiohttp
+    except ImportError:
+        return None
+
+    async def _create():
+        ws_url = ha_url.replace("http://", "ws://").replace("https://", "wss://")
+        async with aiohttp.ClientSession() as session:
+            async with session.ws_connect(f"{ws_url}/api/websocket") as ws:
+                await ws.receive_json()  # auth_required
+                await ws.send_json({"type": "auth", "access_token": access_token})
+                if (await ws.receive_json()).get("type") != "auth_ok":
+                    return None
+                await ws.send_json(
+                    {
+                        "id": 1,
+                        "type": "auth/long_lived_access_token",
+                        "client_name": f"wrt-dev-{int(time.time())}",
+                        "lifespan": 3650,
+                    }
+                )
+                msg = await ws.receive_json()
+                return msg.get("result") if msg.get("success") else None
+
+    try:
+        return asyncio.run(_create())
+    except Exception as e:  # pylint: disable=broad-except
+        _LOGGER.debug("Long-lived token creation failed: %s", e)
         return None
 
 
@@ -327,6 +361,84 @@ def wait_for_ha(ha_url: str, timeout: int = 180):
     raise TimeoutError(f"HA not ready after {timeout}s")
 
 
+DASHBOARD_URL_PATH = "wrt-manager"  # HA requires a hyphen in dashboard URL paths
+DASHBOARD_CONFIG = {
+    "title": "WrtManager",
+    "views": [
+        {
+            "title": "Network Overview",
+            "path": "network",
+            "cards": [
+                {"type": "custom:router-health-card"},
+                {"type": "custom:network-devices-card"},
+                {"type": "custom:network-topology-card"},
+                {"type": "custom:signal-heatmap-card"},
+                {"type": "custom:roaming-activity-card"},
+                {"type": "custom:interface-health-card"},
+                {"type": "custom:wifi-networks-card"},
+            ],
+        }
+    ],
+}
+
+
+def setup_sidebar_dashboard(ha_url: str, token: str) -> bool:
+    """Create a "WrtManager" sidebar dashboard holding every card.
+
+    Since HA 2026.12 the sidebar's Overview is an auto-generated Home panel,
+    so cards saved to the default dashboard are hard to find.
+    """
+    try:
+        import aiohttp
+    except ImportError:
+        return False
+
+    async def _setup():
+        ws_url = ha_url.replace("http://", "ws://").replace("https://", "wss://")
+        async with aiohttp.ClientSession() as session:
+            async with session.ws_connect(f"{ws_url}/api/websocket") as ws:
+                await ws.receive_json()  # auth_required
+                await ws.send_json({"type": "auth", "access_token": token})
+                if (await ws.receive_json()).get("type") != "auth_ok":
+                    return False
+
+                await ws.send_json({"id": 1, "type": "lovelace/dashboards/list"})
+                dashboards = (await ws.receive_json()).get("result") or []
+                if not any(d.get("url_path") == DASHBOARD_URL_PATH for d in dashboards):
+                    await ws.send_json(
+                        {
+                            "id": 2,
+                            "type": "lovelace/dashboards/create",
+                            "url_path": DASHBOARD_URL_PATH,
+                            "title": "WrtManager",
+                            "icon": "mdi:router-wireless",
+                            "show_in_sidebar": True,
+                            "require_admin": False,
+                            "mode": "storage",
+                        }
+                    )
+                    created = await ws.receive_json()
+                    if not created.get("success"):
+                        _LOGGER.error("Sidebar dashboard creation failed: %s", created)
+                        return False
+
+                await ws.send_json(
+                    {
+                        "id": 3,
+                        "type": "lovelace/config/save",
+                        "url_path": DASHBOARD_URL_PATH,
+                        "config": DASHBOARD_CONFIG,
+                    }
+                )
+                return bool((await ws.receive_json()).get("success"))
+
+    try:
+        return asyncio.run(_setup())
+    except Exception as e:  # pylint: disable=broad-except
+        _LOGGER.warning("Sidebar dashboard setup failed: %s", e)
+        return False
+
+
 def setup_lovelace_dashboard(ha_url: str, token: str) -> bool:
     """Create a Lovelace dashboard with all wrtmanager cards via websocket API."""
     try:
@@ -362,28 +474,7 @@ def setup_lovelace_dashboard(ha_url: str, token: str) -> bool:
 
                 # Create dashboard with all wrtmanager cards
                 await ws.send_json(
-                    {
-                        "id": 2,
-                        "type": "lovelace/config/save",
-                        "config": {
-                            "title": "WrtManager",
-                            "views": [
-                                {
-                                    "title": "Network Overview",
-                                    "path": "network",
-                                    "cards": [
-                                        {"type": "custom:router-health-card"},
-                                        {"type": "custom:network-devices-card"},
-                                        {"type": "custom:network-topology-card"},
-                                        {"type": "custom:signal-heatmap-card"},
-                                        {"type": "custom:roaming-activity-card"},
-                                        {"type": "custom:interface-health-card"},
-                                        {"type": "custom:wifi-networks-card"},
-                                    ],
-                                }
-                            ],
-                        },
-                    }
+                    {"id": 2, "type": "lovelace/config/save", "config": DASHBOARD_CONFIG}
                 )
                 result = await ws.receive_json()
                 if result.get("success"):
@@ -399,16 +490,147 @@ def setup_lovelace_dashboard(ha_url: str, token: str) -> bool:
         return False
 
 
+def resolve_router_configs(
+    router_hosts: str | None,
+    mock_port_file: str | None,
+    username: str = "hass",
+    password: str = "testing",
+    wait_timeout: int = 0,
+) -> list[dict]:
+    """Build the router list for the config flow.
+
+    Real routers (``router_hosts``) win over the mock port file, so the same
+    setup container serves both modes. The mock port file is written by the
+    mock server once it is listening; ``wait_timeout`` gives it time to start.
+    """
+    if router_hosts:
+        hosts = [h.strip() for h in router_hosts.split(",") if h.strip()]
+        return [
+            # name is filled in from the router's hostname by preflight_routers
+            {"host": host, "name": None, "username": username, "password": password}
+            for host in hosts
+        ]
+
+    if not mock_port_file:
+        return []
+
+    port_file = Path(mock_port_file)
+    deadline = time.time() + wait_timeout
+    while not port_file.exists() and time.time() < deadline:
+        time.sleep(1)
+    if not port_file.exists():
+        _LOGGER.error("Mock port file %s not found", port_file)
+        return []
+
+    with open(port_file) as f:
+        return json.load(f).get("routers", [])
+
+
+UBUS_NULL_SESSION = "0" * 32
+
+
+def _ubus_call(url: str, session: str, obj: str, method: str, params: dict, ctx) -> list:
+    body = json.dumps(
+        {"jsonrpc": "2.0", "id": 1, "method": "call", "params": [session, obj, method, params]}
+    ).encode()
+    req = Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+    with urlopen(req, timeout=5, context=ctx) as resp:
+        return json.loads(resp.read().decode()).get("result") or []
+
+
+def probe_router(host: str, username: str, password: str) -> tuple[bool, str]:
+    """Log in to a router's ubus API the way the integration will.
+
+    Returns (True, hostname) on success, hostname from system.board ("" if
+    the ACL hides it), or (False, reason) when the router can't be used.
+    """
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE  # routers mostly use self-signed certificates
+
+    reason = "no answer"
+    for scheme in ("http", "https"):
+        url = f"{scheme}://{host}/ubus"
+        try:
+            result = _ubus_call(
+                url,
+                UBUS_NULL_SESSION,
+                "session",
+                "login",
+                {"username": username, "password": password},
+                ctx,
+            )
+        except (HTTPError, URLError, OSError, ValueError) as e:
+            reason = f"{url}: {getattr(e, 'reason', e)}"
+            continue
+        if len(result) < 2 or result[0] != 0:
+            return False, f"login as '{username}' rejected (wrong password or no rpcd user?)"
+        session = result[1].get("ubus_rpc_session", "")
+        try:
+            board = _ubus_call(url, session, "system", "board", {}, ctx)
+            hostname = board[1].get("hostname", "") if len(board) > 1 and board[0] == 0 else ""
+        except (HTTPError, URLError, OSError, ValueError):
+            hostname = ""
+        return True, hostname
+    return False, reason
+
+
+def preflight_routers(router_configs: list[dict], probe=probe_router) -> list[dict]:
+    """Keep the routers that answer, naming unnamed ones after their hostname.
+
+    One unreachable router (say, a typo in its IP) is reported and skipped
+    instead of failing the whole setup.
+    """
+    usable = []
+    for rc in router_configs:
+        ok, detail = probe(rc["host"], rc.get("username", "hass"), rc.get("password", ""))
+        if not ok:
+            _LOGGER.warning("Skipping router %s: %s", rc["host"], detail)
+            continue
+        if not rc.get("name"):
+            rc = {**rc, "name": detail or f"Router {rc['host']}"}
+        usable.append(rc)
+
+    # The integration names devices and entities after routers: keep names unique
+    names = [rc["name"] for rc in usable]
+    return [
+        {**rc, "name": f"{rc['name']} ({rc['host']})"} if names.count(rc["name"]) > 1 else rc
+        for rc in usable
+    ]
+
+
 def main():
     parser = argparse.ArgumentParser(description="Setup HA for E2E testing")
     parser.add_argument("--ha-url", help="HA base URL (e.g., http://localhost:18123)")
-    parser.add_argument("--mock-port-file", help="Path to mock server port mapping JSON")
+    parser.add_argument(
+        "--mock-port-file",
+        default=os.environ.get("MOCK_PORT_FILE") or None,
+        help="Path to mock server port mapping JSON. Env: MOCK_PORT_FILE",
+    )
     parser.add_argument(
         "--state-file", help="Path to ha-env state file (provides ha-url and mock-port-file)"
     )
     parser.add_argument(
         "--router-hosts",
-        help="Comma-separated router host:port pairs (alternative to mock-port-file)",
+        default=os.environ.get("ROUTER_HOSTS") or None,
+        help="Comma-separated router hosts (real routers); takes precedence over "
+        "--mock-port-file. Env: ROUTER_HOSTS",
+    )
+    parser.add_argument(
+        "--router-username",
+        default=os.environ.get("ROUTER_USERNAME") or "hass",
+        help="Username for --router-hosts (default: hass). Env: ROUTER_USERNAME",
+    )
+    parser.add_argument(
+        "--router-password",
+        default=os.environ.get("ROUTER_PASSWORD") or "testing",
+        help="Password for --router-hosts. Env: ROUTER_PASSWORD",
+    )
+    parser.add_argument(
+        "--wait-for-port-file",
+        type=int,
+        default=0,
+        help="Seconds to wait for --mock-port-file to appear (mock routers starting)",
     )
     parser.add_argument(
         "--skip-onboarding", action="store_true", help="Skip onboarding (HA already set up)"
@@ -430,25 +652,21 @@ def main():
         _LOGGER.error("--ha-url or --state-file required")
         sys.exit(1)
 
-    # Determine router configs
-    router_configs = []
-    if mock_port_file:
-        with open(mock_port_file) as f:
-            mock_data = json.load(f)
-        router_configs = mock_data.get("routers", [])
-    elif args.router_hosts:
-        for host in args.router_hosts.split(","):
-            router_configs.append(
-                {
-                    "host": host.strip(),
-                    "name": f"Router {host.strip()}",
-                    "username": "hass",
-                    "password": "testing",
-                }
-            )
+    router_configs = resolve_router_configs(
+        router_hosts=args.router_hosts,
+        mock_port_file=mock_port_file,
+        username=args.router_username,
+        password=args.router_password,
+        wait_timeout=args.wait_for_port_file,
+    )
 
     if not router_configs:
         _LOGGER.error("No router configs - provide --mock-port-file or --router-hosts")
+        sys.exit(1)
+
+    router_configs = preflight_routers(router_configs)
+    if not router_configs:
+        _LOGGER.error("None of the routers answered; nothing to set up")
         sys.exit(1)
 
     # Wait for HA
@@ -487,9 +705,11 @@ def main():
     # Setup Lovelace dashboard (wait a moment for integration entities to load)
     time.sleep(3)
     setup_lovelace_dashboard(ha_url, token)
+    setup_sidebar_dashboard(ha_url, token)
 
     _LOGGER.info("HA setup complete!")
     _LOGGER.info("  URL: %s", ha_url)
+    _LOGGER.info("  Dashboard: %s/%s", ha_url, DASHBOARD_URL_PATH)
     _LOGGER.info("  User: %s / %s", DEFAULT_USER, DEFAULT_PASSWORD)
     _LOGGER.info("  Routers: %d configured", len(router_configs))
 
