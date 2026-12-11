@@ -48,6 +48,9 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip wheel setuptools
+        # Install the HA test harness first: it pins homeassistant, otherwise pip
+        # backtracks through old homeassistant releases and fails building PyYAML 6.0
+        pip install pytest-homeassistant-custom-component --prefer-binary
         pip install -e ".[dev]" --prefer-binary
 
     # Optimized test execution with thread-sensitive test separation
@@ -97,6 +100,9 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip wheel
+        # Install the HA test harness first: it pins homeassistant, otherwise pip
+        # backtracks through old homeassistant releases and fails building PyYAML 6.0
+        pip install pytest-homeassistant-custom-component --prefer-binary
         pip install -e ".[dev]" --prefer-binary
 
     # Run linting in parallel where possible
