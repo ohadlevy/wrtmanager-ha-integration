@@ -89,6 +89,15 @@ class MockRouter:
                 "error": {"code": -32002, "message": "Access denied"},
             }
 
+        # OpenWrt 25.12+: network.wireless is a ucode object that rejects the
+        # ubus_rpc_session argument uhttpd adds, so HTTP calls fail with status 2
+        if (
+            self.config.get("ucode_wireless", False)
+            and service == "network.wireless"
+            and ubus_method == "status"
+        ):
+            return {"jsonrpc": "2.0", "id": request_id, "result": [2]}
+
         # Route to handler
         handler = self._get_handler(service, ubus_method)
         if handler is None:

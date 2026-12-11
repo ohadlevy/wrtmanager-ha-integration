@@ -51,6 +51,25 @@ class UbusClient:
         protocol = "https" if use_https else "http"
         self.base_url = f"{protocol}://{host}/ubus"
         self._session: Optional[aiohttp.ClientSession] = None
+        # Failures already reported at WARNING, keyed by (service, method, code).
+        # Repeats are logged at DEBUG until the call succeeds again.
+        self._reported_failures: set[tuple[str, str, Any]] = set()
+
+    def _log_failure(self, service: str, method: str, code: Any, msg: str, *args: Any) -> None:
+        """Log a failed ubus call at WARNING the first time, DEBUG on repeats."""
+        key = (service, method, code)
+        if key in self._reported_failures:
+            _LOGGER.debug(msg, *args)
+            return
+        self._reported_failures.add(key)
+        _LOGGER.warning(msg + " (further identical failures are logged at debug level)", *args)
+
+    def _clear_failures(self, service: str, method: str) -> None:
+        """Forget reported failures for a call that now succeeds."""
+        if self._reported_failures:
+            self._reported_failures = {
+                key for key in self._reported_failures if key[:2] != (service, method)
+            }
 
     async def authenticate(self) -> Optional[str]:
         """Authenticate with the router and return session ID."""
@@ -154,9 +173,13 @@ class UbusClient:
             if result and len(result) >= 2:
                 status_code = result[0]
                 if status_code == 0:
+                    self._clear_failures(service, method)
                     return result[1]  # Return the data part
                 else:
-                    _LOGGER.warning(
+                    self._log_failure(
+                        service,
+                        method,
+                        status_code,
                         "ubus call %s.%s failed with status %s "
                         "(common codes: 1=Invalid command, 2=Invalid argument, "
                         "3=Method not found, 4=Not found, 6=Permission denied)",
@@ -170,6 +193,7 @@ class UbusClient:
                 error_code = result[0]
                 if error_code == 0:
                     # Success with no data (e.g. hostapd del_client)
+                    self._clear_failures(service, method)
                     _LOGGER.debug(
                         "ubus call %s.%s succeeded (no data returned)",
                         service,
@@ -185,7 +209,10 @@ class UbusClient:
                     )
                     return None
                 else:
-                    _LOGGER.warning(
+                    self._log_failure(
+                        service,
+                        method,
+                        error_code,
                         "ubus call %s.%s failed with error code %s "
                         "(common codes: 1=Invalid command, 2=Invalid argument, "
                         "3=Method not found, 4=Not found, 6=Permission denied)",
@@ -209,7 +236,10 @@ class UbusClient:
                     return None
                 elif error_code == -32002:
                     # "Access denied" - ACL not configured for this method
-                    _LOGGER.warning(
+                    self._log_failure(
+                        service,
+                        method,
+                        error_code,
                         "ubus call %s.%s access denied - re-run setup script "
                         "to update ACL permissions on %s",
                         service,
@@ -222,7 +252,9 @@ class UbusClient:
                     return None
 
         except Exception as ex:
-            _LOGGER.error("ubus call %s.%s failed: %s", service, method, ex)
+            self._log_failure(
+                service, method, "exception", "ubus call %s.%s failed: %s", service, method, ex
+            )
             return None
 
     async def get_wireless_devices(self, session_id: str) -> Optional[List[str]]:
