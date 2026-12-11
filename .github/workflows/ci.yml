@@ -63,7 +63,7 @@ jobs:
         pytest tests/ --ignore=tests/test_ubus_direct.py --ignore=tests/test_ubus_coverage.py --cov=custom_components.wrtmanager --cov-append --cov-report=term-missing -n auto --maxfail=3 --tb=short
 
     - name: Upload coverage to Codecov
-      uses: codecov/codecov-action@v4
+      uses: codecov/codecov-action@v7
       with:
         file: ./coverage.xml
         flags: unittests
