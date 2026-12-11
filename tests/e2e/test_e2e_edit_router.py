@@ -6,8 +6,8 @@ duplicate entities appear. The router is restored to its original settings
 afterwards, so the environment is left as it was.
 
 The new host must reach the same router. By default the test swaps
-127.0.0.1 <-> localhost in the first router's host (works when HA reaches the
-mock servers over loopback); set E2E_EDIT_ROUTER_HOST to override.
+127.0.0.1 <-> localhost, or routers <-> mock-routers (dev/env.sh), in the first
+router's host; set E2E_EDIT_ROUTER_HOST to override.
 
 Run with:
     HA_URL=http://localhost:18123 HA_TOKEN=<token> pytest tests/e2e/test_e2e_edit_router.py -v
@@ -83,10 +83,30 @@ def _wait_loaded(ha_api, entry_id, timeout=60):
     raise AssertionError(f"Config entry not loaded after edit, state={state}")
 
 
+def _wait_stable_states(ha_api, timeout=90, settle=3):
+    """Wait until no entities are being added or removed (e.g. right after HA starts)."""
+    deadline = time.time() + timeout
+    previous, stable = None, 0
+    while time.time() < deadline:
+        current = {s["entity_id"] for s in ha_api("/api/states")}
+        stable = stable + 1 if current == previous else 0
+        if stable >= settle:
+            return
+        previous = current
+        time.sleep(2)
+    raise AssertionError("Entities kept changing; HA did not settle")
+
+
 def _alt_host(host):
     if os.environ.get("E2E_EDIT_ROUTER_HOST"):
         return os.environ["E2E_EDIT_ROUTER_HOST"]
-    for a, b in (("127.0.0.1", "localhost"), ("localhost", "127.0.0.1")):
+    pairs = (
+        ("127.0.0.1", "localhost"),
+        ("localhost", "127.0.0.1"),
+        ("routers", "mock-routers"),  # dev/env.sh compose network aliases
+        ("mock-routers", "routers"),
+    )
+    for a, b in pairs:
         if host == a or host.startswith(f"{a}:"):
             return b + host[len(a) :]
     pytest.skip(f"Set E2E_EDIT_ROUTER_HOST to another address for {host}")
@@ -118,6 +138,9 @@ def test_edit_router_host_and_name_keeps_entities(ha_api, wrt_entry, socket_enab
     assert device_id, f"No device found for router {old_host}"
     area_before = _template(f"{{{{ area_id('{device_id}') }}}}")
     entities_before = _router_entities(device_id)
+    # Right after an HA restart entities are still being added; compare settled states
+    _wait_loaded(ha_api, entry_id)
+    _wait_stable_states(ha_api)
     states_before = {s["entity_id"]: s["state"] for s in ha_api("/api/states")}
     assert entities_before, "Router device has no entities"
 
@@ -125,7 +148,7 @@ def test_edit_router_host_and_name_keeps_entities(ha_api, wrt_entry, socket_enab
         result = _edit_router(entry_id, 0, new_host, new_name)
         assert result["type"] == "create_entry", result
         _wait_loaded(ha_api, entry_id)
-        time.sleep(3)
+        _wait_stable_states(ha_api)
 
         assert (
             _template(f"{{{{ device_attr('{device_id}', 'identifiers') | list }}}}").find(new_host)

@@ -38,7 +38,13 @@ from .const import (
     ERROR_INVALID_AUTH,
     ERROR_UNKNOWN,
 )
-from .ubus_client import UbusClient
+from .registry_helpers import get_device
+from .ubus_client import (
+    UbusAuthenticationError,
+    UbusClient,
+    UbusConnectionError,
+    UbusTimeoutError,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -64,25 +70,27 @@ async def validate_router_connection(hass: HomeAssistant, data: dict[str, Any]) 
         _LOGGER.debug("Auto-detecting HTTP/HTTPS for %s", data[CONF_HOST])
 
         # Try HTTPS first (more secure)
+        https_client = UbusClient(
+            host=data[CONF_HOST],
+            username=data[CONF_USERNAME],
+            password=data[CONF_PASSWORD],
+            timeout=5,
+            use_https=True,
+            verify_ssl=False,  # Assume self-signed cert during auto-detection
+        )
         try:
-            https_client = UbusClient(
-                host=data[CONF_HOST],
-                username=data[CONF_USERNAME],
-                password=data[CONF_PASSWORD],
-                timeout=5,
-                use_https=True,
-                verify_ssl=False,  # Assume self-signed cert during auto-detection
-            )
-            session_id = await https_client.authenticate()
-            await https_client.close()
+            session_id = await https_client.authenticate(log_failure=False)
 
             if session_id:
                 _LOGGER.info("Auto-detected HTTPS for router %s", data[CONF_HOST])
                 use_https = True
                 verify_ssl = False  # Keep verify_ssl=False for self-signed certs
         except Exception as ex:
+            # Expected for routers that only serve HTTP
             _LOGGER.debug("HTTPS connection failed for %s: %s - trying HTTP", data[CONF_HOST], ex)
             use_https = False
+        finally:
+            await https_client.close()
 
     # Now create the actual client with detected/configured protocol
     ubus_client = UbusClient(
@@ -95,8 +103,9 @@ async def validate_router_connection(hass: HomeAssistant, data: dict[str, Any]) 
     )
 
     try:
-        # Test authentication and basic ubus functionality
-        session_id = await ubus_client.authenticate()
+        # Test authentication and basic ubus functionality. Failures are
+        # reported on the form and logged once below, not by the client too.
+        session_id = await ubus_client.authenticate(log_failure=False)
 
         if not session_id:
             raise InvalidAuth("Authentication failed")
@@ -147,6 +156,12 @@ async def validate_router_connection(hass: HomeAssistant, data: dict[str, Any]) 
         raise InvalidAuth("Invalid authentication credentials")
     except CannotConnect:
         raise CannotConnect("Cannot connect to router")
+    except UbusAuthenticationError as ex:
+        if isinstance(ex.__cause__, (UbusConnectionError, UbusTimeoutError)):
+            # Unreachable host: the form shows the error, no traceback needed
+            _LOGGER.warning("Cannot connect to router %s: %s", data[CONF_HOST], ex.__cause__)
+            raise CannotConnect(str(ex.__cause__)) from ex
+        raise InvalidAuth(str(ex)) from ex
     except Exception as ex:
         _LOGGER.exception("Unexpected error validating router: %s", ex)
         raise CannotConnect(f"Unknown error: {ex}")
@@ -167,11 +182,7 @@ def _get_router_device(
     device_registry: dr.DeviceRegistry, host: str, config_entry_id: str
 ) -> dr.DeviceEntry | None:
     """Look up a router device of this config entry by host."""
-    identifier = (DOMAIN, host)
-    # async_get_device is deprecated in newer Home Assistant releases
-    if hasattr(device_registry, "async_get_device_by_identifier"):
-        return device_registry.async_get_device_by_identifier(identifier, config_entry_id)
-    return device_registry.async_get_device(identifiers={identifier})
+    return get_device(device_registry, identifier=(DOMAIN, host), config_entry_id=config_entry_id)
 
 
 def migrate_router_registry(

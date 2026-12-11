@@ -892,7 +892,9 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
 
     async def async_shutdown(self) -> None:
         """Shutdown the coordinator."""
-        # Close all ubus client sessions
+        # Stop scheduled refreshes first; otherwise a refresh after unload
+        # reopens an HTTP session on a closed client and leaks it.
+        await super().async_shutdown()
         for client in self.routers.values():
             await client.close()
 

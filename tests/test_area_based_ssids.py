@@ -36,7 +36,12 @@ def mock_device_registry():
         }
         return device_map.get(frozenset(identifiers))
 
+    def get_devices(identifiers=None, connections=None, config_entry_id=None):
+        device = get_device(identifiers or set())
+        return [device] if device else []
+
     device_reg.async_get_device = get_device
+    device_reg.async_get_devices = get_devices
     return device_reg
 
 
@@ -544,6 +549,7 @@ class TestAreaBasedSSIDGrouping:
         mock_hass = Mock()
         mock_device_registry = Mock()
         mock_device_registry.async_get_device = Mock(return_value=None)  # No router device found
+        mock_device_registry.async_get_devices = Mock(return_value=[])
 
         with patch("custom_components.wrtmanager.binary_sensor.dr") as mock_dr:
             mock_dr.async_get.return_value = mock_device_registry
