@@ -39,8 +39,25 @@ from .coordinator import WrtManagerCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
-# Module-level set to track which global SSID entities have been created during this HA session
-_CREATED_GLOBAL_SSIDS = set()
+# hass.data key: SSID entity key -> entry_id of the config entry that created it.
+# Prevents two config entries from creating the same global/area SSID entity.
+# It lives in hass.data (not at module level) and is released on unload, so a
+# reload recreates the entities instead of skipping them as duplicates.
+DATA_SSID_ENTITY_OWNERS = f"{DOMAIN}_ssid_entity_owners"
+
+
+def _claim_ssid_entity(hass: HomeAssistant, key: str, entry_id: str) -> bool:
+    """Claim an SSID entity key for a config entry; False if another entry owns it."""
+    owners: Dict[str, str] = hass.data.setdefault(DATA_SSID_ENTITY_OWNERS, {})
+    owner = owners.setdefault(key, entry_id)
+    return owner == entry_id
+
+
+def release_ssid_entities(hass: HomeAssistant, entry_id: str) -> None:
+    """Release the SSID entity keys a config entry claimed (call on unload)."""
+    owners: Dict[str, str] = hass.data.get(DATA_SSID_ENTITY_OWNERS, {})
+    for key in [key for key, owner in owners.items() if owner == entry_id]:
+        del owners[key]
 
 
 async def async_setup_entry(
@@ -261,10 +278,9 @@ async def _create_ssid_entities(
     )
 
     # Create global SSID entities (primary usage case)
-    # Use module-level tracking to prevent duplicate creation
+    # Skip SSIDs another loaded config entry already created an entity for
     for ssid_name, ssid_group in global_ssids.items():
-        # Only create the entity if it hasn't been created yet in this session
-        if ssid_name not in _CREATED_GLOBAL_SSIDS:
+        if _claim_ssid_entity(hass, ssid_name, config_entry.entry_id):
             entities.append(
                 WrtGlobalSSIDBinarySensor(
                     coordinator=coordinator,
@@ -273,7 +289,6 @@ async def _create_ssid_entities(
                     config_entry=config_entry,
                 )
             )
-            _CREATED_GLOBAL_SSIDS.add(ssid_name)
             _LOGGER.debug("Creating new global SSID entity for: %s", ssid_name)
         else:
             _LOGGER.debug("Skipping duplicate global SSID entity for: %s", ssid_name)
@@ -296,7 +311,7 @@ async def _create_ssid_entities(
                     # Create area-specific key for tracking
                     area_ssid_key = f"{area_name}_{ssid_name}"
 
-                    if area_ssid_key not in _CREATED_GLOBAL_SSIDS:
+                    if _claim_ssid_entity(hass, area_ssid_key, config_entry.entry_id):
                         entities.append(
                             WrtAreaSSIDBinarySensor(
                                 coordinator=coordinator,
@@ -306,7 +321,6 @@ async def _create_ssid_entities(
                                 config_entry=config_entry,
                             )
                         )
-                        _CREATED_GLOBAL_SSIDS.add(area_ssid_key)
                         _LOGGER.debug("Creating new area SSID entity: %s %s", area_name, ssid_name)
                     else:
                         _LOGGER.debug(

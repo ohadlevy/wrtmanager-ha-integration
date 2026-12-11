@@ -147,7 +147,9 @@ def test_edit_router_host_and_name_keeps_entities(ha_api, wrt_entry, socket_enab
         assert _router_entities(device_id) == entities_before
         states = {s["entity_id"]: s for s in ha_api("/api/states")}
         assert set(states) == set(states_before), "Entities added or lost by the edit"
-        for entity_id in entities_before:
+        # SSID sensors live on their own device; a reload used to leave them unavailable
+        ssid_sensors = {e for e in states if e.startswith("binary_sensor.") and e.endswith("_ssid")}
+        for entity_id in entities_before | ssid_sensors:
             if states_before[entity_id] != "unavailable":
                 assert states[entity_id]["state"] != "unavailable", f"{entity_id} unavailable"
     finally:
