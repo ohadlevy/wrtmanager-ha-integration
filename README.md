@@ -151,7 +151,6 @@ Automatically identifies and categorizes:
 - **Entity**: `sensor.{router_name}_total_traffic`
 - **Function**: Aggregates traffic data from all router interfaces for comprehensive network monitoring
 - **Unit**: Megabytes (MB) - cumulative totals since last router reboot
-- **Documentation**: See the [Total Traffic Sensor guide](docs/traffic-sensor.md) for example cards and automations
 - **Attributes**:
   - Total traffic breakdown: `total_download_mb`, `total_upload_mb`
   - WAN/Internet traffic: `wan_download_mb`, `wan_upload_mb`, `wan_total_mb`

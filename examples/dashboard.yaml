@@ -27,5 +27,3 @@ views:
     panel: true
     cards:
       - type: custom:network-topology-card
-
-# Traffic numbers for your own cards and automations: see docs/traffic-sensor.md
