@@ -15,7 +15,7 @@ on:
       - 'LICENSE'
 
 env:
-  PYTHON_VERSION: "3.12"  # HA 2025+ standard
+  PYTHON_VERSION: "3.14"  # Required by current Home Assistant releases
 
 jobs:
   test:
@@ -153,7 +153,9 @@ jobs:
     # Run security scans in parallel
     - name: Run security checks in parallel
       run: |
-        echo "Running safety check..." && safety check &
+        # Scan only the integration's own requirements, not the CI runner's
+        # environment (which includes safety's own dependencies).
+        echo "Running safety check..." && safety check -r requirements.txt &
         PID1=$!
         echo "Running bandit scan..." && bandit -r custom_components/ -f json -o bandit-report.json &
         PID2=$!
