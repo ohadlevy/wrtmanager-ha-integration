@@ -26,10 +26,9 @@ dev = [
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.0.0",
     "aioresponses>=0.7.4",
-    # Pinned: it pins an exact homeassistant release, which keeps pip from
-    # backtracking through every homeassistant version (and failing to build
-    # old PyYAML sdists) when resolving on Python 3.12.
-    "pytest-homeassistant-custom-component==0.13.205",
+    # Pinned (Dependabot bumps it): it pins an exact homeassistant release,
+    # so pip resolves quickly instead of backtracking through old releases.
+    "pytest-homeassistant-custom-component==0.13.375",
 
     # Code Quality
     "black>=23.0.0",

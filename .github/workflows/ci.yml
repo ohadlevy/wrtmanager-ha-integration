@@ -15,7 +15,7 @@ on:
       - 'LICENSE'
 
 env:
-  PYTHON_VERSION: "3.12"  # HA 2025+ standard
+  PYTHON_VERSION: "3.14"  # Required by current Home Assistant releases
 
 jobs:
   test:
