@@ -1,405 +1,93 @@
 # Contributing to WrtManager
 
-Thank you for your interest in contributing to WrtManager! This document provides guidelines and best practices for contributing to the project.
+## Set up
 
-## Development Environment Setup
-
-### 1. Clone and Setup
+You need Python 3.14 (what current Home Assistant releases use). With
+[uv](https://docs.astral.sh/uv/) installed, this downloads it for you:
 
 ```bash
-# Clone the repository
 git clone https://github.com/ohadlevy/wrtmanager-ha-integration.git
 cd wrtmanager-ha-integration
-
-# Create virtual environment and install
-python3 -m venv .venv
+dev/env.sh venv                 # .venv with the integration + test/lint tools
 source .venv/bin/activate
-pip install -e ".[dev]"
-
-# Install pre-commit hooks
-pre-commit install
+pre-commit install              # black, isort, flake8, pylint and tests on every commit
 ```
 
-## Development Workflow
+Without uv, `python3.14 -m venv .venv && .venv/bin/pip install -e ".[dev]"` does the same.
 
-### Quick Commands
+## Test
 
 ```bash
-# Run tests
-make test
-
-# Run tests with coverage
-make test-cov
-
-# Format code
-make format
-
-# Run all quality checks
-make dev-check
-
-# Fix and validate code
-make dev-fix
+PYTHONPATH=. python -m pytest tests/ -v     # unit tests, no Home Assistant needed
+pre-commit run --all-files                  # formatting, lint and unit tests, like CI
 ```
 
-### Try It in a Real Home Assistant
+Every change needs tests. Mock router calls (see `tests/` for `aioresponses`
+and coordinator fixtures); never talk to a real router from a unit test.
+
+## Try it in a real Home Assistant
 
 ```bash
-dev/env.sh up                        # HA + mock OpenWrt routers (Docker)
-dev/env.sh up --real 192.168.1.1     # or against your own router
+dev/env.sh up                        # HA + mock OpenWrt routers (Docker or Podman)
+dev/env.sh up --real 192.168.1.1     # or against your own routers
 dev/env.sh restart                   # reload after code changes
+dev/env.sh e2e                       # E2E tests against it
 ```
 
-Then open http://localhost:8123 (login `wrt` / `wrt-test-123`). See
-[dev/README.md](dev/README.md) for options, E2E tests and OpenWrt VMs on Proxmox.
+Open http://localhost:8123/wrt-manager (login `wrt` / `wrt-test-123`). See
+[dev/README.md](dev/README.md) for all options, OpenWrt VMs on Proxmox, and the
+automated issue pipeline.
 
-### Step-by-Step Development Process
+## Pull requests
 
-1. **Create a feature branch**:
-   ```bash
-   git checkout -b feature/your-feature-name
-   ```
+- Branch from `main`; keep each PR to one change.
+- Include tests, plus manual steps a reviewer can follow to check the change.
+- For card, config flow or dashboard changes, add screenshots from a real HA
+  (`dev/env.sh up`), before and after where it helps. Cards must follow the
+  design principles in [CLAUDE.md](CLAUDE.md#card-design-principles).
+- Commit messages explain why, not just what.
+- Never log passwords or session tokens.
 
-2. **Make your changes** following our coding standards
+CI runs the unit tests (Python 3.14, the Home Assistant version pinned in
+`pyproject.toml`), black/isort/flake8/pylint, a security scan, hassfest and the
+HACS validation.
 
-3. **Run quality checks**:
-   ```bash
-   make dev-check
-   ```
-
-4. **Commit your changes**:
-   ```bash
-   git add .
-   git commit -m "feat: add new feature"
-   ```
-
-5. **Push and create a pull request**:
-   ```bash
-   git push origin feature/your-feature-name
-   ```
-
-## Code Quality Standards
-
-### 1. Testing Requirements
-
-#### Test Coverage
-- **Minimum 80% code coverage** required
-- All new features must include comprehensive tests
-- Tests should cover both success and error scenarios
-
-#### Running Tests
-```bash
-# All tests
-PYTHONPATH=. .venv/bin/python -m pytest tests/ -v
-
-# Or via make
-make test
-```
-
-#### Writing Tests
-- Place tests in `tests/` directory
-- Use descriptive test names: `test_authentication_success_with_valid_credentials`
-- Mock external dependencies (HTTP calls, file system, etc.)
-- Test both happy path and error cases
-
-Example test structure:
-```python
-@pytest.mark.asyncio
-async def test_ubus_authentication_success():
-    """Test successful authentication with valid credentials."""
-    client = UbusClient("192.168.1.1", "user", "password")
-
-    with aioresponses() as m:
-        m.post("http://192.168.1.1/ubus", payload={"result": [0, {"session": "123"}]})
-
-        session_id = await client.authenticate()
-        assert session_id == "123"
-```
-
-### 2. Code Formatting
-
-We use automated code formatting to ensure consistency:
-
-```bash
-# Format code
-make format
-
-# Check formatting
-make format-check
-```
-
-**Standards:**
-- **Black** for Python code formatting (100 character line length)
-- **isort** for import sorting
-- **Trailing whitespaces** removed automatically
-
-### 3. Linting
-
-We use multiple linters for code quality:
-
-```bash
-# Run all linting
-make lint
-```
-
-**Tools:**
-- **flake8** for general Python linting
-- **pylint** for additional code quality checks
-
-### 5. Pre-commit Hooks
-
-Pre-commit hooks automatically run quality checks before each commit:
-
-```bash
-# Install hooks (done automatically with ./dev-setup.sh)
-make pre-commit-install
-
-# Run hooks manually
-make pre-commit
-```
-
-**What gets checked:**
-- Code formatting (Black, isort)
-- Linting (flake8, pylint)
-- Tests execution
-- Basic file checks (trailing whitespace, etc.)
-
-## Architecture Guidelines
-
-### 1. Directory Structure
+## Code layout
 
 ```
 custom_components/wrtmanager/
-├── __init__.py          # Integration setup + Lovelace card registration
-├── manifest.json        # HA integration metadata
-├── config_flow.py       # Configuration UI flow
-├── coordinator.py       # DataUpdateCoordinator, multi-router parallel polling
-├── ubus_client.py       # HTTP ubus JSON-RPC client
-├── device_manager.py    # MAC OUI vendor identification
-├── const.py             # Constants
-├── sensor.py            # System/network monitoring sensors
-├── binary_sensor.py     # Device presence, interface status, SSID monitoring
-├── button.py            # WiFi client disconnect buttons
-├── diagnostics.py       # HA diagnostics
-└── www/                 # Lovelace custom cards (JS)
-
-tests/
-├── conftest.py          # Test fixtures
-├── test_*.py            # Unit tests
-└── e2e/                 # End-to-end browser tests (Playwright)
+  __init__.py        setup, card registration
+  config_flow.py     add / edit / remove routers
+  coordinator.py     polls all routers in parallel, aggregates the data
+  ubus_client.py     HTTP ubus JSON-RPC client
+  sensor.py, binary_sensor.py, button.py   entities
+  device_manager.py  MAC vendor lookup
+  www/               Lovelace cards (one JS file)
+scripts/             router setup script (users download it from the README), release helper
+dev/                 local HA environment, mock routers, issue pipeline
 ```
 
-### 2. Design Patterns
+Data flows `ubus_client -> coordinator -> entities`. A ubus result of `[0]` is
+success with no data; error `-32002` means the router's ACL denies the call
+(fix it in `scripts/setup_openwrt_ha_integration.sh`).
 
-#### DataUpdateCoordinator Pattern
-```python
-class WrtManagerCoordinator(DataUpdateCoordinator):
-    """Coordinate data updates from multiple routers."""
+## Releasing
 
-    async def _async_update_data(self) -> Dict[str, Any]:
-        """Fetch data from all configured routers."""
-        return await self.collect_router_data()
-```
+Releases are automated by the **Release Automation** workflow:
 
-#### Dependency Injection
-```python
-class UbusClient:
-    def __init__(self, session: Optional[aiohttp.ClientSession] = None):
-        self._session = session or aiohttp.ClientSession()
-```
+1. In GitHub Actions, run **Release Automation** and pick the bump:
+   `patch`, `minor`, `major`, `rc` (1.1.0-rc.2 → 1.1.0-rc.3, or 1.0.1 → 1.0.2-rc.1)
+   or `custom`. A patch/minor/major on a release candidate promotes it
+   (1.1.0-rc.2 → 1.1.0).
+2. The workflow opens a PR from `release/vX.Y.Z` that bumps the version in
+   `pyproject.toml` and `manifest.json`.
+3. When that PR merges, the workflow tags the merge commit `vX.Y.Z` and
+   publishes a GitHub Release with notes from the merged PRs. Versions with a
+   suffix (`-rc.N`, `-beta.N`) are marked prerelease, so HACS keeps offering the
+   latest stable release.
 
-#### Error Handling
-```python
-try:
-    result = await self.api_call()
-    return self.process_result(result)
-except ApiError as ex:
-    _LOGGER.error("API call failed: %s", ex)
-    return None
-except Exception as ex:
-    _LOGGER.exception("Unexpected error: %s", ex)
-    raise
-```
+If the workflow fails, bump the version in both files on `main`, then
+`git tag -a vX.Y.Z -m "Release vX.Y.Z" && git push origin vX.Y.Z` and create the
+release in the GitHub UI.
 
-### 3. Performance Guidelines
-
-- Use `async/await` for all I/O operations
-- Implement proper connection pooling for HTTP clients
-- Cache expensive computations
-- Batch multiple API calls when possible
-- Use `asyncio.gather()` for parallel operations
-
-### 4. Security Guidelines
-
-- Never log sensitive information (passwords, session tokens)
-- Validate all user inputs
-- Use secure defaults for configuration
-- Implement proper timeout handling
-- Use HTTPS when available
-
-## Testing Strategy
-
-### 1. Test Pyramid
-
-```
-         E2E Tests (Few)
-       ↗               ↖
-Integration Tests (Some)
-       ↗               ↖
-    Unit Tests (Many)
-```
-
-#### Unit Tests (80% of tests)
-- Fast execution (< 1s per test)
-- No external dependencies
-- Mock all I/O operations
-- Test individual functions/methods
-
-#### Integration Tests (15% of tests)
-- Test component interactions
-- May use test doubles for external services
-- Validate data flow between modules
-
-#### End-to-End Tests (5% of tests)
-- Test complete user scenarios
-- Use real (test) routers when possible
-- Validate full integration workflows
-
-### 2. Test Organization
-
-```python
-class TestUbusClient:
-    """Test UbusClient functionality."""
-
-    class TestAuthentication:
-        """Test authentication methods."""
-
-        async def test_successful_login(self):
-            """Test successful authentication."""
-
-        async def test_invalid_credentials(self):
-            """Test authentication with invalid credentials."""
-
-    class TestDeviceDiscovery:
-        """Test device discovery methods."""
-
-        async def test_get_wireless_devices(self):
-            """Test getting wireless device list."""
-```
-
-### 3. Test Data Management
-
-- Store test data in `tests/fixtures/`
-- Use realistic data based on actual router responses
-- Create factories for generating test data
-- Version test data with the code
-
-## Continuous Integration
-
-### 1. GitHub Actions Pipeline
-
-Our CI pipeline runs automatically on:
-- **Every push** to `main` and `develop` branches
-- **Every pull request** to `main`
-
-#### Pipeline Stages:
-
-1. **Test Suite** - Run tests on Python 3.12
-2. **Code Quality** - Formatting, linting (Black, isort, flake8, pylint)
-3. **Security Scan** - Vulnerability scanning
-4. **HA Validation** - Home Assistant compliance checks
-5. **Build Check** - Package build verification
-
-### 2. Quality Gates
-
-Pull requests must pass all checks:
-- ✅ All tests passing
-- ✅ No linting errors
-- ✅ Security scan clean
-- ✅ HA validation passes
-
-## Documentation Standards
-
-### 1. Code Documentation
-
-```python
-def get_device_associations(self, session_id: str, interface: str) -> Optional[List[Dict[str, Any]]]:
-    """Get associated devices for a wireless interface.
-
-    Args:
-        session_id: Valid ubus session identifier
-        interface: Wireless interface name (e.g., 'phy0-ap0')
-
-    Returns:
-        List of associated devices with MAC, signal strength, etc.
-        Returns None if the interface doesn't exist or on error.
-
-    Raises:
-        UbusConnectionError: If unable to connect to router
-        UbusTimeoutError: If request times out
-    """
-```
-
-### 2. README Updates
-
-When adding new features:
-- Update feature list in README.md
-- Add configuration examples
-- Update compatibility information
-
-### 3. Changelog Maintenance
-
-Follow [Keep a Changelog](https://keepachangelog.com/) format:
-
-```markdown
-## [1.0.1] - 2025-01-15
-
-### Added
-- Support for WPA3 networks
-- Device offline detection
-
-### Changed
-- Improved error handling for unreachable routers
-
-### Fixed
-- Race condition in device discovery
-```
-
-## Release Process
-
-### 1. Version Management
-
-Update versions in both files:
-- `custom_components/wrtmanager/manifest.json`
-- `pyproject.toml`
-
-### 2. Release Checklist
-
-```bash
-# 1. Ensure all tests pass
-make ci
-
-# 2. Check release readiness
-make release-check
-
-# 3. Update CHANGELOG.md
-# 4. Commit version bump
-# 5. Create GitHub release
-# 6. HACS will automatically detect the new release
-```
-
-## Getting Help
-
-### 1. Development Issues
-- Check existing [GitHub Issues](https://github.com/ohadlevy/wrtmanager-ha-integration/issues)
-- Run `make dev-check` to identify common problems
-- Check the [Home Assistant Developer Documentation](https://developers.home-assistant.io/)
-
-### 2. OpenWrt Integration
-- Refer to [OpenWrt ubus documentation](https://openwrt.org/docs/techref/ubus)
-- Check the `scripts/setup_openwrt_ha_integration.sh` for configuration
-
-### 3. Questions and Discussions
-- Open a [GitHub Discussion](https://github.com/ohadlevy/wrtmanager-ha-integration/discussions)
-- Join the Home Assistant Discord #developers channel
-
-Thank you for contributing to WrtManager! 🚀
+Versions follow [Semantic Versioning](https://semver.org/).

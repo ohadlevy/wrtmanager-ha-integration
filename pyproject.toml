@@ -34,15 +34,10 @@ dev = [
     "black>=23.0.0",
     "isort>=5.12.0",
     "flake8>=6.0.0",
-    "mypy>=1.0.0",
     "pylint>=3.0.0",
 
     # Pre-commit hooks
     "pre-commit>=3.0.0",
-
-    # Documentation
-    "sphinx>=6.0.0",
-    "sphinx-rtd-theme>=1.0.0",
 ]
 
 [tool.black]
@@ -77,27 +72,6 @@ disable = [
     "too-many-locals",
     "duplicate-code",
 ]
-
-[tool.mypy]
-python_version = "3.11"
-show_error_codes = true
-follow_imports = "silent"
-ignore_missing_imports = true
-strict_optional = true
-warn_redundant_casts = true
-warn_unused_ignores = true
-disallow_any_generics = true
-check_untyped_defs = true
-no_implicit_reexport = true
-
-# Per-module options for Home Assistant
-[[tool.mypy.overrides]]
-module = "homeassistant.*"
-ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-module = "pytest_homeassistant_custom_component.*"
-ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

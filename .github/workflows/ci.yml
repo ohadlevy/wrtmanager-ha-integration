@@ -2,7 +2,7 @@ name: CI/CD Pipeline (Optimized)
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [ main ]
     paths-ignore:
       - '**/*.md'
       - 'docs/**'
@@ -174,37 +174,6 @@ jobs:
         name: bandit-results
         path: bandit-report.json
 
-  home-assistant-validation:
-    name: Home Assistant Validation
-    runs-on: ubuntu-latest
-
-    steps:
-    - name: Checkout code
-      uses: actions/checkout@v7
-
-    - name: Validate manifest.json
-      run: |
-        python -c "
-        import json
-        with open('custom_components/wrtmanager/manifest.json') as f:
-            manifest = json.load(f)
-
-        required_keys = ['domain', 'name', 'version', 'documentation', 'codeowners', 'requirements']
-        for key in required_keys:
-            assert key in manifest, f'Missing required key: {key}'
-
-        print('✅ manifest.json validation passed')
-        "
-
-    - name: Check HACS compliance
-      run: |
-        # Basic HACS structure validation
-        test -f custom_components/wrtmanager/__init__.py
-        test -f custom_components/wrtmanager/manifest.json
-        test -f README.md
-        test -f LICENSE
-        echo "✅ HACS structure validation passed"
-
   build-check:
     name: Build Check
     runs-on: ubuntu-latest
@@ -245,7 +214,7 @@ jobs:
     name: Release Readiness
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
-    needs: [test, lint, security, home-assistant-validation]
+    needs: [test, lint, security]
 
     steps:
     - name: Checkout code
@@ -262,11 +231,3 @@ jobs:
         fi
 
         echo "✅ Version consistency check passed: $MANIFEST_VERSION"
-
-    - name: Check changelog
-      run: |
-        if [ ! -f CHANGELOG.md ]; then
-          echo "⚠️  CHANGELOG.md not found"
-        else
-          echo "✅ CHANGELOG.md exists"
-        fi

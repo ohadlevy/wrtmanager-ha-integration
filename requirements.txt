@@ -1,9 +1,6 @@
-# Production dependencies for WrtManager Home Assistant Integration
-# These are bundled with Home Assistant and don't need separate installation
-
-# Core dependencies (provided by Home Assistant)
+# Runtime libraries the integration imports. Home Assistant already ships them,
+# so manifest.json lists no requirements; this file exists for the CI
+# dependency security scan (safety).
 aiohttp>=3.8.0
 voluptuous>=0.16.0
-
-# Optional dependencies for enhanced functionality
-aiofiles>=0.8.0  # For async file operations (OUI database downloads)
+aiofiles>=0.8.0
