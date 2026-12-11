@@ -86,6 +86,21 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
         self._dhcp_routers: Set[str] = set()  # Track which routers actually serve DHCP
         self._tried_dhcp: Set[str] = set()  # Track which routers we've already tested
 
+        # Per-router conditions already reported, so polls don't repeat them in the log
+        self._reported: Set[tuple[str, str]] = set()
+
+    def _report_once(self, host: str, key: str, level: int, msg: str, *args: Any) -> None:
+        """Log a per-router condition once; repeats go to DEBUG until it clears."""
+        if (host, key) in self._reported:
+            _LOGGER.debug(msg, *args)
+            return
+        self._reported.add((host, key))
+        _LOGGER.log(level, msg, *args)
+
+    def _clear_report(self, host: str, key: str) -> None:
+        """Mark a per-router condition as resolved so it is logged again if it recurs."""
+        self._reported.discard((host, key))
+
     async def _async_update_data(self) -> Dict[str, Any]:
         """Fetch data from all routers."""
         _LOGGER.debug("Starting data update for %d routers", len(self.routers))
@@ -167,7 +182,7 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
 
         # Fallback: If no DHCP data was collected, try other routers that haven't been tested yet
         if not dhcp_data:
-            _LOGGER.info("No DHCP data collected from known DHCP servers, trying fallback routers")
+            _LOGGER.debug("No DHCP data collected from known DHCP servers, trying fallback routers")
             untested_routers = [
                 host
                 for host in self.sessions.keys()
@@ -301,8 +316,16 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
         try:
             # Get wireless interfaces and device associations
             interfaces = await client.get_wireless_devices(session_id)
-            if not interfaces:
-                _LOGGER.warning("No wireless interfaces found on %s", host)
+            if interfaces:
+                self._clear_report(host, "no_wireless_interfaces")
+            else:
+                self._report_once(
+                    host,
+                    "no_wireless_interfaces",
+                    logging.WARNING,
+                    "No wireless interfaces found on %s",
+                    host,
+                )
 
             # Get device associations for each interface
             if interfaces:
@@ -354,15 +377,16 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
 
             # Log detailed information about wireless status availability for SSID features
             if wireless_status is None:
-                _LOGGER.warning(
-                    "Router %s - network.wireless.status call failed. "
+                self._report_once(
+                    host,
+                    "wireless_status",
+                    logging.WARNING,
+                    "Router %s - wireless status unavailable, SSID monitoring disabled. "
                     "Check previous logs for specific error codes.",
                     host,
                 )
-                _LOGGER.info(
-                    "Router %s - SSID monitoring unavailable due to wireless status failure", host
-                )
             else:
+                self._clear_report(host, "wireless_status")
                 _LOGGER.debug("Router %s - Wireless status available for SSID monitoring", host)
 
             if network_interfaces:
@@ -817,7 +841,7 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
             )
 
             if not has_wireless_data:
-                _LOGGER.info(
+                _LOGGER.debug(
                     "Router %s - No wireless SSID data available (likely dump AP mode)", router_host
                 )
                 continue
