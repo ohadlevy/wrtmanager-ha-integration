@@ -5,8 +5,11 @@ ubus_rpc_session argument uhttpd injects, so network.wireless.status returns
 ubus status 2 (Invalid argument) on every HTTP call (issue #159).
 """
 
+import importlib.util
+import json
 import logging
 from datetime import timedelta
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -14,6 +17,7 @@ import pytest
 from custom_components.wrtmanager.coordinator import WrtManagerCoordinator
 from custom_components.wrtmanager.ubus_client import UbusClient
 
+REPO_ROOT = Path(__file__).parent.parent
 UBUS_LOGGER = "custom_components.wrtmanager.ubus_client"
 COORD_LOGGER = "custom_components.wrtmanager.coordinator"
 
@@ -225,3 +229,55 @@ class TestCoordinatorLogOnce:
             r for r in _warnings(caplog, COORD_LOGGER) if "wireless status" in r.getMessage()
         ]
         assert len(wireless_warnings) == 2
+
+
+def _load_mock_router(router_id):
+    """Build the dev mock router (dev/mock_ubus_server.py) from the default scenario."""
+    spec = importlib.util.spec_from_file_location(
+        "mock_ubus_server", REPO_ROOT / "dev" / "mock_ubus_server.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    scenario = REPO_ROOT / "dev" / "scenarios" / "default.json"
+    config = json.loads(scenario.read_text())["routers"][router_id]
+    return module.MockRouter(router_id, config, str(scenario)), config
+
+
+class TestAgainstMockRouters:
+    """End-to-end through UbusClient against the dev mock routers.
+
+    In the default scenario router3 emulates OpenWrt 25.12 (ucode_wireless) and
+    router2 emulates 23.05, so the dev environment exercises both paths.
+    """
+
+    async def _wireless_status(self, router, caplog):
+        async def make_request(self, request_data):
+            return router.handle_request(request_data)
+
+        with patch.object(UbusClient, "_make_request", make_request):
+            client = UbusClient("mock")
+            session_id = await client.authenticate()
+            with caplog.at_level(logging.DEBUG):
+                results = [await client.get_wireless_status(session_id) for _ in range(3)]
+        return client, results
+
+    @pytest.mark.asyncio
+    async def test_openwrt_25_12_router_uses_luci_rpc(self, caplog):
+        router, config = _load_mock_router("router3")
+        assert config["ucode_wireless"] is True
+
+        client, results = await self._wireless_status(router, caplog)
+
+        assert results == [config["wireless_status"]] * 3
+        assert client._use_luci_wireless is True
+        assert _warnings(caplog, UBUS_LOGGER) == []
+
+    @pytest.mark.asyncio
+    async def test_older_router_keeps_network_wireless_status(self, caplog):
+        router, config = _load_mock_router("router2")
+        assert not config.get("ucode_wireless")
+
+        client, results = await self._wireless_status(router, caplog)
+
+        assert results == [config["wireless_status"]] * 3
+        assert client._use_luci_wireless is False

@@ -89,6 +89,15 @@ class MockRouter:
                 "error": {"code": -32002, "message": "Access denied"},
             }
 
+        # OpenWrt 25.12+: network.wireless is a ucode object that rejects the
+        # ubus_rpc_session argument uhttpd adds, so HTTP calls fail with status 2
+        if (
+            self.config.get("ucode_wireless", False)
+            and service == "network.wireless"
+            and ubus_method == "status"
+        ):
+            return {"jsonrpc": "2.0", "id": request_id, "result": [2]}
+
         # Route to handler
         handler = self._get_handler(service, ubus_method)
         if handler is None:
@@ -125,7 +134,7 @@ class MockRouter:
                                 "dhcp": ["ipv4leases", "ipv6leases"],
                                 "hostapd.*": ["get_clients", "del_client"],
                                 "iwinfo": ["assoclist", "devices", "info"],
-                                "luci-rpc": ["getDHCPLeases", "getHostHints"],
+                                "luci-rpc": ["getDHCPLeases", "getHostHints", "getWirelessDevices"],
                                 "network.device": ["status"],
                                 "network.wireless": ["status"],
                                 "session": ["login", "access"],
@@ -152,6 +161,7 @@ class MockRouter:
             ("network.wireless", "status"): self._handle_wireless_status,
             ("luci-rpc", "getDHCPLeases"): self._handle_dhcp_leases,
             ("luci-rpc", "getHostHints"): self._handle_host_hints,
+            ("luci-rpc", "getWirelessDevices"): self._handle_wireless_status,
             ("dhcp", "ipv4leases"): self._handle_dhcp_ipv4leases,
             ("uci", "get"): self._handle_uci_get,
             ("file", "read"): self._handle_file_read,

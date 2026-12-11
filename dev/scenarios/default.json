@@ -386,6 +386,7 @@
       "host": "10.99.0.3",
       "model": "TP-Link Archer C7",
       "is_dhcp_server": false,
+      "ucode_wireless": true,
       "system_board": {
         "kernel": "5.15.150",
         "hostname": "ap-basement",
@@ -394,10 +395,10 @@
         "board_name": "tplink,archer-c7-v5",
         "release": {
           "distribution": "OpenWrt",
-          "version": "23.05.3",
-          "revision": "r24076-4b684d2541",
+          "version": "25.12.0",
+          "revision": "r31456-7a3c1e9f02",
           "target": "ath79/generic",
-          "description": "OpenWrt 23.05.3 r24076-4b684d2541"
+          "description": "OpenWrt 25.12.0 r31456-7a3c1e9f02"
         }
       },
       "system_info": {
