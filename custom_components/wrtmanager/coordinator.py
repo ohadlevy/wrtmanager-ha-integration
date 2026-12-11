@@ -40,6 +40,7 @@ from .const import (
     DATA_SOURCE_WIFI_ONLY,
     DEFAULT_USE_HTTPS,
     DEFAULT_VERIFY_SSL,
+    DOMAIN,
     ROAMING_DETECTION_THRESHOLD,
 )
 from .device_manager import DeviceManager
@@ -128,6 +129,17 @@ def _radios_from_iwinfo(iwinfo_infos: Dict[str, Dict[str, Any]]) -> List[Dict[st
     return sorted(radios.values(), key=lambda r: r["frequency_mhz"])
 
 
+DATA_LOG_STATE = f"{DOMAIN}_log_state"
+
+
+def _shared_log_state(hass: HomeAssistant) -> Dict[str, Any]:
+    """Return the log-once state kept in hass.data for the lifetime of HA."""
+    data = getattr(hass, "data", None)
+    if not isinstance(data, dict):  # e.g. a mocked hass in tests
+        return {"coordinator": set(), "ubus": {}}
+    return data.setdefault(DATA_LOG_STATE, {"coordinator": set(), "ubus": {}})
+
+
 class WrtManagerCoordinator(DataUpdateCoordinator):
     """Coordinate data updates from multiple OpenWrt routers."""
 
@@ -147,6 +159,10 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
         self.sessions: Dict[str, str] = {}  # Router host -> session ID
         self.device_manager = DeviceManager()
 
+        # What has already been logged survives reloads (edit/add router), so
+        # known conditions aren't reported again after every reload
+        log_state = _shared_log_state(hass)
+
         # Initialize router clients
         for router_config in config_entry.data[CONF_ROUTERS]:
             host = router_config[CONF_HOST]
@@ -157,6 +173,7 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
                 timeout=10,
                 use_https=router_config.get(CONF_ROUTER_USE_HTTPS, DEFAULT_USE_HTTPS),
                 verify_ssl=router_config.get(CONF_ROUTER_VERIFY_SSL, DEFAULT_VERIFY_SSL),
+                reported_failures=log_state["ubus"].setdefault(host, set()),
             )
             self.routers[host] = client
 
@@ -168,7 +185,7 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
         self._tried_dhcp: Set[str] = set()  # Track which routers we've already tested
 
         # Per-router conditions already reported, so polls don't repeat them in the log
-        self._reported: Set[tuple[str, str]] = set()
+        self._reported: Set[tuple[str, str]] = log_state["coordinator"]
 
     def _report_once(self, host: str, key: str, level: int, msg: str, *args: Any) -> None:
         """Log a per-router condition once; repeats go to DEBUG until it clears."""

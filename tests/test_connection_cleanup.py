@@ -123,3 +123,47 @@ async def test_coordinator_shutdown_stops_refreshes_and_closes_clients():
 
     assert coord._shutdown_requested  # DataUpdateCoordinator stops scheduling refreshes
     client_cls.return_value.close.assert_awaited()
+
+
+def _make_coordinator(hass):
+    config_entry = MagicMock()
+    config_entry.data = {"routers": [{"host": "192.168.1.1", "username": "u", "password": "p"}]}
+    config_entry.options = {}
+    with (
+        patch("custom_components.wrtmanager.coordinator.DeviceManager"),
+        patch("homeassistant.helpers.frame.report_usage"),
+    ):
+        return WrtManagerCoordinator(
+            hass, logging.getLogger(__name__), "test", timedelta(seconds=30), config_entry
+        )
+
+
+def _warnings(caplog):
+    return [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+async def test_known_failures_not_reported_again_after_reload(caplog):
+    """A reload creates new coordinator/clients; already-logged conditions stay quiet."""
+    hass = MagicMock()
+    hass.data = {}
+
+    first = _make_coordinator(hass)
+    first.routers["192.168.1.1"]._log_failure(
+        "network.wireless", "status", 2, "status failed on %s", "192.168.1.1"
+    )
+    first._report_once("192.168.1.1", "wireless_status", logging.WARNING, "no wireless")
+    assert len(_warnings(caplog)) == 2
+
+    reloaded = _make_coordinator(hass)
+    reloaded.routers["192.168.1.1"]._log_failure(
+        "network.wireless", "status", 2, "status failed on %s", "192.168.1.1"
+    )
+    reloaded._report_once("192.168.1.1", "wireless_status", logging.WARNING, "no wireless")
+    assert len(_warnings(caplog)) == 2
+
+    # Once the call succeeds it is forgotten, so a later recurrence is reported again
+    reloaded.routers["192.168.1.1"]._clear_failures("network.wireless", "status")
+    _make_coordinator(hass).routers["192.168.1.1"]._log_failure(
+        "network.wireless", "status", 2, "status failed on %s", "192.168.1.1"
+    )
+    assert len(_warnings(caplog)) == 3
