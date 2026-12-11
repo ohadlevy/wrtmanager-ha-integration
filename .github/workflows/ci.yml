@@ -33,7 +33,7 @@ jobs:
 
     # Enhanced multi-layer caching
     - name: Cache dependencies and test results
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: |
           ~/.cache/pip
@@ -85,7 +85,7 @@ jobs:
 
     # Cache lint tools specifically
     - name: Cache lint dependencies
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: |
           ~/.cache/pip
@@ -136,7 +136,7 @@ jobs:
 
     # Cache security tools
     - name: Cache security tools
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: |
           ~/.cache/pip
@@ -220,7 +220,7 @@ jobs:
 
     # Cache build tools
     - name: Cache build tools
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ~/.cache/pip
         key: ${{ runner.os }}-build-tools-${{ env.PYTHON_VERSION }}
