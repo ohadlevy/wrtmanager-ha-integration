@@ -151,7 +151,6 @@ Automatically identifies and categorizes:
 - **Entity**: `sensor.{router_name}_total_traffic`
 - **Function**: Aggregates traffic data from all router interfaces for comprehensive network monitoring
 - **Unit**: Megabytes (MB) - cumulative totals since last router reboot
-- **Documentation**: See [Router Traffic Card Guide](docs/router-traffic-card.md) for detailed usage instructions
 - **Attributes**:
   - Total traffic breakdown: `total_download_mb`, `total_upload_mb`
   - WAN/Internet traffic: `wan_download_mb`, `wan_upload_mb`, `wan_total_mb`
@@ -273,7 +272,7 @@ max_log_entries: 50
 
 ### Full Dashboard Example
 
-See [`examples/dashboard.yaml`](examples/dashboard.yaml) for a complete dashboard with all custom cards and traffic monitoring.
+See [`examples/dashboard.yaml`](examples/dashboard.yaml) for a complete dashboard with all custom cards.
 
 ![WrtManager Full Dashboard](https://raw.githubusercontent.com/ohadlevy/wrtmanager-ha-integration/screenshots/pr-150/dashboard-cards-desktop.png)
 
@@ -318,14 +317,7 @@ logger:
 
 ## Development
 
-**Want to contribute?** See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and contribution workflow.
-
-```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
-pre-commit install
-PYTHONPATH=. python -m pytest tests/ -v
-```
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setting up a dev environment, running the tests, trying changes in a real Home Assistant, and releasing.
 
 ## Support
 
