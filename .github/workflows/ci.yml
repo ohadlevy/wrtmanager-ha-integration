@@ -15,7 +15,7 @@ on:
       - 'LICENSE'
 
 env:
-  PYTHON_VERSION: "3.13"  # HA 2025.2+ requires Python 3.13
+  PYTHON_VERSION: "3.14"  # Required by current Home Assistant releases
 
 jobs:
   test:
@@ -48,9 +48,6 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip wheel setuptools
-        # Install the HA test harness first: it pins homeassistant, otherwise pip
-        # backtracks through old homeassistant releases and fails building PyYAML 6.0
-        pip install pytest-homeassistant-custom-component --prefer-binary
         pip install -e ".[dev]" --prefer-binary
 
     # Optimized test execution with thread-sensitive test separation
@@ -100,9 +97,6 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip wheel
-        # Install the HA test harness first: it pins homeassistant, otherwise pip
-        # backtracks through old homeassistant releases and fails building PyYAML 6.0
-        pip install pytest-homeassistant-custom-component --prefer-binary
         pip install -e ".[dev]" --prefer-binary
 
     # Run linting in parallel where possible
@@ -159,7 +153,9 @@ jobs:
     # Run security scans in parallel
     - name: Run security checks in parallel
       run: |
-        echo "Running safety check..." && safety check &
+        # Scan only the integration's own requirements, not the CI runner's
+        # environment (which includes safety's own dependencies).
+        echo "Running safety check..." && safety check -r requirements.txt &
         PID1=$!
         echo "Running bandit scan..." && bandit -r custom_components/ -f json -o bandit-report.json &
         PID2=$!
