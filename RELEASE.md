@@ -13,7 +13,11 @@ This document explains how to use the automated release process for the WRT Mana
    - **Patch** (0.8.0 → 0.8.1): Bug fixes, small improvements
    - **Minor** (0.8.0 → 0.9.0): New features, backwards compatible
    - **Major** (0.8.0 → 1.0.0): Breaking changes
+   - **RC** (1.1.0-rc.2 → 1.1.0-rc.3, or 1.0.1 → 1.0.2-rc.1): Release candidate
    - **Custom**: Specify exact version (e.g., 1.0.0-beta.1)
+
+   Patch, minor or major on a release candidate promotes it to its final
+   version (1.1.0-rc.2 → 1.1.0).
 
 ### 2. What Happens Automatically
 
@@ -29,11 +33,11 @@ The workflow will:
 
 ### 3. After PR Merge
 
-Once you merge the release PR to `main`:
+Once you merge the release PR to `main`, the same workflow runs again on the merge and:
 
-1. **Git tag** (`vX.Y.Z`) is created automatically
-2. **GitHub Release** is published with auto-generated changelog
-3. **Release notes** are created from commits since last release
+1. **Checks** that `manifest.json` carries the version named by the `release/vX.Y.Z` branch
+2. **Tags** the merge commit as `vX.Y.Z` and publishes a **GitHub Release** with notes generated from the merged PRs
+3. Marks versions with a suffix (`-rc.N`, `-beta.N`) as **prereleases**, so HACS keeps offering the latest stable release by default
 
 ## Release Checklist
 

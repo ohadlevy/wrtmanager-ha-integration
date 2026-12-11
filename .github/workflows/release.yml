@@ -12,10 +12,14 @@ on:
           - patch
           - minor
           - major
+          - rc
       custom_version:
         description: 'Custom version (optional, overrides version_bump)'
         required: false
         type: string
+  pull_request:
+    types: [closed]
+    branches: [ main ]
 
 env:
   PYTHON_VERSION: "3.14"
@@ -23,6 +27,7 @@ env:
 jobs:
   create-release-pr:
     name: Create Release PR
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -67,28 +72,7 @@ jobs:
           NEW_VERSION="${{ github.event.inputs.custom_version }}"
           echo "Using custom version: $NEW_VERSION"
         else
-          NEW_VERSION=$(python -c "
-        current = '$CURRENT_VERSION'
-        bump_type = '${{ github.event.inputs.version_bump }}'
-
-        # Simple semantic versioning without external dependencies
-        parts = current.split('.')
-        major, minor, patch = int(parts[0]), int(parts[1]), int(parts[2])
-
-        if bump_type == 'patch':
-            patch += 1
-        elif bump_type == 'minor':
-            minor += 1
-            patch = 0
-        elif bump_type == 'major':
-            major += 1
-            minor = 0
-            patch = 0
-        else:
-            raise ValueError(f'Invalid bump type: {bump_type}')
-
-        print(f'{major}.{minor}.{patch}')
-        ")
+          NEW_VERSION=$(python scripts/release_version.py bump "$CURRENT_VERSION" "${{ github.event.inputs.version_bump }}")
           echo "Calculated new version: $NEW_VERSION"
         fi
 
@@ -181,87 +165,65 @@ jobs:
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  # Runs when the release PR (head branch release/vX.Y.Z) is merged, so the
+  # tag points at the commit that actually carries the bumped version.
   create-github-release:
     name: Create GitHub Release
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.merged == true &&
+      startsWith(github.event.pull_request.head.ref, 'release/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: write
-    needs: create-release-pr
-    # Only run this job when the PR is merged to main
-    if: github.ref == 'refs/heads/main'
 
     steps:
     - name: Checkout code
       uses: actions/checkout@v7
       with:
-        token: ${{ secrets.GITHUB_TOKEN }}
+        ref: ${{ github.event.pull_request.merge_commit_sha }}
 
-    - name: Create Git Tag
+    - name: Read and verify version
+      id: version
       run: |
-        NEW_VERSION="${{ needs.create-release-pr.outputs.new_version }}"
-        git config --global user.name "github-actions[bot]"
-        git config --global user.email "github-actions[bot]@users.noreply.github.com"
-
-        git tag -a "v$NEW_VERSION" -m "Release v$NEW_VERSION"
-        git push origin "v$NEW_VERSION"
-
-    - name: Generate changelog
-      id: changelog
-      run: |
-        # Get the previous tag for changelog generation
-        PREVIOUS_TAG=$(git describe --tags --abbrev=0 HEAD~1 2>/dev/null || echo "")
-        NEW_VERSION="${{ needs.create-release-pr.outputs.new_version }}"
-
-        if [ -z "$PREVIOUS_TAG" ]; then
-          echo "## What's Changed" > changelog.md
-          echo "" >> changelog.md
-          echo "Initial release of WRT Manager Home Assistant Integration v$NEW_VERSION" >> changelog.md
-        else
-          echo "## What's Changed" > changelog.md
-          echo "" >> changelog.md
-          git log --oneline --pretty=format:"- %s" $PREVIOUS_TAG..HEAD >> changelog.md
+        BRANCH="${{ github.event.pull_request.head.ref }}"
+        NEW_VERSION="${BRANCH#release/v}"
+        MANIFEST_VERSION=$(python3 -c "import json; print(json.load(open('custom_components/wrtmanager/manifest.json'))['version'])")
+        if [ "$MANIFEST_VERSION" != "$NEW_VERSION" ]; then
+          echo "::error::manifest.json version $MANIFEST_VERSION does not match release branch $NEW_VERSION"
+          exit 1
         fi
-
-        echo "" >> changelog.md
-        echo "**Full Changelog**: https://github.com/${{ github.repository }}/compare/${PREVIOUS_TAG}...v${NEW_VERSION}" >> changelog.md
-
-        # Output for use in release
-        {
-          echo 'CHANGELOG<<EOF'
-          cat changelog.md
-          echo EOF
-        } >> $GITHUB_OUTPUT
+        echo "new_version=$NEW_VERSION" >> $GITHUB_OUTPUT
+        echo "prerelease=$(python3 scripts/release_version.py is-prerelease "$NEW_VERSION")" >> $GITHUB_OUTPUT
 
     - name: Create GitHub Release
       run: |
-        NEW_VERSION="${{ needs.create-release-pr.outputs.new_version }}"
+        NEW_VERSION="${{ steps.version.outputs.new_version }}"
+        if [ "${{ steps.version.outputs.prerelease }}" = "true" ]; then
+          RELEASE_FLAG="--prerelease"
+        else
+          RELEASE_FLAG="--latest"
+        fi
 
+        # gh creates the tag on the merge commit and writes notes from merged PRs
         gh release create "v$NEW_VERSION" \
-          --title "🚀 WRT Manager v$NEW_VERSION" \
-          --notes "${{ steps.changelog.outputs.CHANGELOG }}" \
-          --latest
+          --target "${{ github.event.pull_request.merge_commit_sha }}" \
+          --title "WrtManager v$NEW_VERSION" \
+          --generate-notes \
+          $RELEASE_FLAG
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
     - name: Comment on PR
       if: always()
       run: |
-        NEW_VERSION="${{ needs.create-release-pr.outputs.new_version }}"
-        PR_NUMBER="${{ needs.create-release-pr.outputs.pr_number }}"
-
+        NEW_VERSION="${{ steps.version.outputs.new_version }}"
         if [ "${{ job.status }}" = "success" ]; then
-          COMMENT="🎉 **Release v$NEW_VERSION has been successfully created!**
-
-          ✅ Git tag \`v$NEW_VERSION\` created
-          ✅ GitHub release published
-          📦 Release: https://github.com/${{ github.repository }}/releases/tag/v$NEW_VERSION"
+          COMMENT="Release v$NEW_VERSION published: https://github.com/${{ github.repository }}/releases/tag/v$NEW_VERSION"
         else
-          COMMENT="❌ **Release creation failed for v$NEW_VERSION**
-
-          Please check the workflow logs for details."
+          COMMENT="Release creation failed for v$NEW_VERSION. Check the workflow logs."
         fi
-
-        gh pr comment "$PR_NUMBER" --body "$COMMENT"
+        gh pr comment "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" --body "$COMMENT"
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
