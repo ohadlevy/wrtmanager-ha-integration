@@ -1,6 +1,7 @@
 # Local Home Assistant + mock OpenWrt routers. Use dev/env.sh rather than
 # calling this directly; it picks mock vs real-router mode for you.
-name: wrtmanager-dev
+# The project name (wrtmanager-dev) is set by env.sh: a top-level `name:`
+# breaks Compose < 2.3.
 
 # The HA image already ships Python and aiohttp, so the mock routers and the
 # setup job reuse it: one image to download, nothing to build.

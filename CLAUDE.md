@@ -16,10 +16,23 @@
 - Do NOT explore `dev/` scripts to understand infrastructure — it is already set up for you
 - Read a file ONCE, do not re-read the same file multiple times
 
-## Local Test Environment (Docker, works on macOS)
-`dev/env.sh up` starts HA (latest stable; `HA_VERSION=2026.10.4` to pin) + mock routers, onboarded and
-configured; `dev/env.sh up --real <ip>` uses real routers. Token for E2E tests is in
-`dev/.state/token`. Details: `dev/README.md`.
+## Local Test Environment (Docker or Podman, works on macOS)
+This is the way to run a real HA locally. Full docs: `dev/README.md`.
+```bash
+dev/env.sh venv                      # .venv with test deps (Python 3.14, via uv)
+dev/env.sh up                        # HA (latest stable) + mock routers, onboarded + configured
+dev/env.sh up --real 192.168.1.1,... # real routers instead (reset first when switching)
+dev/env.sh restart                   # reload after code changes
+dev/env.sh logs | status | down | reset | update
+```
+- Dashboard: http://localhost:8123/wrt-manager (sidebar "WrtManager"); login wrt / wrt-test-123
+- E2E: `HA_URL=http://localhost:8123 HA_TOKEN=$(cat dev/.state/token) .venv/bin/python -m pytest tests/e2e -v`
+- `HA_VERSION=2026.10.4` pins HA (CI's unit-test version); `HA_PORT`, `COMPOSE_PROJECT_NAME` run a second copy
+- Mocks are `routers:18001..` (alias `mock-routers`) inside the compose network
+
+The Podman-based issue pipeline below (`sessions.sh`, `work-issue.sh`, `setup-worktree.sh`,
+`ha-env.sh`) is a separate, older flow for autonomous issue runs; it shares the mock server,
+scenarios and `setup-ha.py`.
 
 ## Autonomous Issue Pipeline
 

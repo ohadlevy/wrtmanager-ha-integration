@@ -3,20 +3,23 @@
 One command brings up a real Home Assistant (the official container, latest
 stable release by default) with this repo's `custom_components/wrtmanager`
 mounted in, plus a set of mock OpenWrt routers. It is already onboarded, the
-integration is configured, and a dashboard with every WrtManager card is
-created.
+integration is configured, and a **WrtManager** sidebar dashboard with every
+card is created.
 
-Requires Docker or Podman (Docker Desktop and Podman Desktop on macOS both
-work). Podman is used automatically when Docker isn't installed; it needs a
-Compose provider, which Podman Desktop offers to install (`podman compose
-version` should work). Nothing else is installed on your machine: the mock
-routers and the setup job run in the HA image too.
+Requires Docker or Podman with a Compose provider. Docker Desktop and Podman
+Desktop on macOS both work, and Podman is used automatically when Docker isn't
+installed. Tested with Docker Compose 2.2.3, 2.19 and 5.7, and with
+podman-compose 1.6.0 (`podman compose version` shows which one `podman
+compose` uses). Nothing else is installed on your machine: the mock routers
+and the setup job run in the HA image too.
 
 ```bash
 dev/env.sh up          # HA + mock routers, ready in ~15s once the image is pulled
 ```
 
-Open <http://localhost:8123> and log in as `wrt` / `wrt-test-123`.
+Open <http://localhost:8123/wrt-manager> (**WrtManager** in the sidebar) and
+log in as `wrt` / `wrt-test-123`. On HA 2026.12 and later the sidebar's
+Overview is HA's auto-generated Home panel, not the cards.
 
 | Command | What it does |
 |---|---|
@@ -28,6 +31,7 @@ Open <http://localhost:8123> and log in as `wrt` / `wrt-test-123`.
 | `dev/env.sh status` | Containers, URL, token |
 | `dev/env.sh down` | Stop (HA state is kept in `dev/.state/`) |
 | `dev/env.sh reset` | Stop and delete all HA state |
+| `dev/env.sh venv` | Create `.venv` with the test dependencies (see below) |
 
 Settings (environment variables):
 
@@ -60,6 +64,12 @@ dev/env.sh reset                     # the integration is set up once per mode
 ROUTER_PASSWORD=... dev/env.sh up --real 192.168.1.1,192.168.1.2
 ```
 
+Each router is checked first (ubus login from the same network HA uses). A
+router that doesn't answer, or rejects the login, is reported and skipped,
+and the rest are still added. Routers are named after their hostname
+(`system.board`); duplicates get the IP appended. Look for `Skipping router`
+in the output.
+
 The routers need the `hass` user and ACL first:
 `scripts/setup_openwrt_ha_integration.sh <router-ip>`. With Docker Desktop the
 HA container reaches your LAN through the Mac, so LAN IPs just work.
@@ -88,13 +98,22 @@ system sensors, which is where most version differences show up.
 4. From your Mac: `scripts/setup_openwrt_ha_integration.sh 192.168.1.250`.
 5. `dev/env.sh reset && dev/env.sh up --real 192.168.1.250`.
 
-## E2E tests
+## Unit and E2E tests
 
-`up` writes a long-lived API token to `dev/.state/token`:
+The tests need Python 3.14 and the HA version CI pins. `dev/env.sh venv`
+creates `.venv` with them, using [uv](https://docs.astral.sh/uv/) if you have it
+(`brew install uv`; it downloads Python 3.14 itself), else `python3.14`.
+
+```bash
+dev/env.sh venv
+PYTHONPATH=. .venv/bin/python -m pytest tests/ -v      # unit tests, no HA needed
+```
+
+`up` writes a long-lived API token to `dev/.state/token` for the E2E tests:
 
 ```bash
 HA_URL=http://localhost:8123 HA_TOKEN=$(cat dev/.state/token) \
-  python -m pytest tests/e2e -v -p no:cacheprovider
+  .venv/bin/python -m pytest tests/e2e -v -p no:cacheprovider
 ```
 
 `tests/e2e/test_e2e_edit_router.py` changes a router's host; against the mocks,

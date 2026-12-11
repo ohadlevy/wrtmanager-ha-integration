@@ -34,13 +34,13 @@ def test_real_router_hosts_use_given_credentials(setup_ha):
     assert configs == [
         {
             "host": "192.168.1.1",
-            "name": "Router 192.168.1.1",
+            "name": None,
             "username": "admin",
             "password": "secret",
         },
         {
             "host": "192.168.1.2",
-            "name": "Router 192.168.1.2",
+            "name": None,
             "username": "admin",
             "password": "secret",
         },
@@ -139,3 +139,95 @@ def test_env_sh_rejects_mode_switch_without_reset(tmp_path):
     )
     assert result.returncode == 1
     assert "dev/env.sh reset" in result.stderr
+
+
+def _router(host, name=None):
+    return {"host": host, "name": name, "username": "hass", "password": "pw"}
+
+
+def test_preflight_skips_unreachable_and_names_by_hostname(setup_ha):
+    """A typo'd router is reported and skipped; the rest are kept."""
+    answers = {
+        "192.168.13.1": (True, "main-router"),
+        "192.168.2.7": (False, "http://192.168.2.7/ubus: timed out"),
+        "192.168.13.2": (True, ""),  # ACL hides system.board
+    }
+    result = setup_ha.preflight_routers(
+        [_router("192.168.13.1"), _router("192.168.2.7"), _router("192.168.13.2")],
+        probe=lambda host, user, pw: answers[host],
+    )
+    assert [(r["host"], r["name"]) for r in result] == [
+        ("192.168.13.1", "main-router"),
+        ("192.168.13.2", "Router 192.168.13.2"),
+    ]
+
+
+def test_preflight_keeps_given_names_and_dedupes(setup_ha):
+    result = setup_ha.preflight_routers(
+        [_router("10.0.0.1"), _router("10.0.0.2"), _router("routers:18001", "Main Router")],
+        probe=lambda host, user, pw: (True, "OpenWrt"),
+    )
+    assert [r["name"] for r in result] == [
+        "OpenWrt (10.0.0.1)",
+        "OpenWrt (10.0.0.2)",
+        "Main Router",
+    ]
+
+
+@pytest.fixture
+def mock_router_port(socket_enabled):
+    """Run the mock routers in a background thread; yield the first router's port."""
+    import asyncio
+    import socket
+    import sys
+    import threading
+
+    sys.path.insert(0, str(DEV_DIR))
+    try:
+        import mock_ubus_server  # pylint: disable=import-outside-toplevel
+    finally:
+        sys.path.remove(str(DEV_DIR))
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        base_port = sock.getsockname()[1]
+    manager = mock_ubus_server.MockUbusServerManager(
+        str(DEV_DIR / "scenarios" / "default.json"), base_port
+    )
+    loop = asyncio.new_event_loop()
+    started = threading.Event()
+
+    def run():
+        asyncio.set_event_loop(loop)
+        loop.run_until_complete(manager.start())
+        started.set()
+        loop.run_forever()
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    assert started.wait(10)
+    yield base_port
+    asyncio.run_coroutine_threadsafe(manager.stop(), loop).result(10)
+    loop.call_soon_threadsafe(loop.stop)
+    thread.join(10)
+
+
+def test_probe_router_against_mock(setup_ha, mock_router_port):
+    """probe_router logs in over ubus and reads the hostname from system.board."""
+    ok, hostname = setup_ha.probe_router(f"127.0.0.1:{mock_router_port}", "hass", "any")
+    assert ok
+    assert hostname
+
+    ok, reason = setup_ha.probe_router("127.0.0.1:1", "hass", "any")
+    assert not ok
+    assert "127.0.0.1:1" in reason
+
+
+def test_sidebar_dashboard_has_every_card(setup_ha):
+    """HA needs a hyphen in a dashboard URL path; the dashboard holds all cards."""
+    assert "-" in setup_ha.DASHBOARD_URL_PATH
+    cards_js = (
+        DEV_DIR.parent / "custom_components" / "wrtmanager" / "www" / "wrtmanager-cards.js"
+    ).read_text()
+    for card in setup_ha.DASHBOARD_CONFIG["views"][0]["cards"]:
+        assert card["type"].removeprefix("custom:") in cards_js

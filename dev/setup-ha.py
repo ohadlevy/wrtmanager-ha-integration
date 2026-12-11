@@ -17,6 +17,7 @@ import asyncio
 import json
 import logging
 import os
+import ssl
 import sys
 import time
 from pathlib import Path
@@ -360,6 +361,84 @@ def wait_for_ha(ha_url: str, timeout: int = 180):
     raise TimeoutError(f"HA not ready after {timeout}s")
 
 
+DASHBOARD_URL_PATH = "wrt-manager"  # HA requires a hyphen in dashboard URL paths
+DASHBOARD_CONFIG = {
+    "title": "WrtManager",
+    "views": [
+        {
+            "title": "Network Overview",
+            "path": "network",
+            "cards": [
+                {"type": "custom:router-health-card"},
+                {"type": "custom:network-devices-card"},
+                {"type": "custom:network-topology-card"},
+                {"type": "custom:signal-heatmap-card"},
+                {"type": "custom:roaming-activity-card"},
+                {"type": "custom:interface-health-card"},
+                {"type": "custom:wifi-networks-card"},
+            ],
+        }
+    ],
+}
+
+
+def setup_sidebar_dashboard(ha_url: str, token: str) -> bool:
+    """Create a "WrtManager" sidebar dashboard holding every card.
+
+    Since HA 2026.12 the sidebar's Overview is an auto-generated Home panel,
+    so cards saved to the default dashboard are hard to find.
+    """
+    try:
+        import aiohttp
+    except ImportError:
+        return False
+
+    async def _setup():
+        ws_url = ha_url.replace("http://", "ws://").replace("https://", "wss://")
+        async with aiohttp.ClientSession() as session:
+            async with session.ws_connect(f"{ws_url}/api/websocket") as ws:
+                await ws.receive_json()  # auth_required
+                await ws.send_json({"type": "auth", "access_token": token})
+                if (await ws.receive_json()).get("type") != "auth_ok":
+                    return False
+
+                await ws.send_json({"id": 1, "type": "lovelace/dashboards/list"})
+                dashboards = (await ws.receive_json()).get("result") or []
+                if not any(d.get("url_path") == DASHBOARD_URL_PATH for d in dashboards):
+                    await ws.send_json(
+                        {
+                            "id": 2,
+                            "type": "lovelace/dashboards/create",
+                            "url_path": DASHBOARD_URL_PATH,
+                            "title": "WrtManager",
+                            "icon": "mdi:router-wireless",
+                            "show_in_sidebar": True,
+                            "require_admin": False,
+                            "mode": "storage",
+                        }
+                    )
+                    created = await ws.receive_json()
+                    if not created.get("success"):
+                        _LOGGER.error("Sidebar dashboard creation failed: %s", created)
+                        return False
+
+                await ws.send_json(
+                    {
+                        "id": 3,
+                        "type": "lovelace/config/save",
+                        "url_path": DASHBOARD_URL_PATH,
+                        "config": DASHBOARD_CONFIG,
+                    }
+                )
+                return bool((await ws.receive_json()).get("success"))
+
+    try:
+        return asyncio.run(_setup())
+    except Exception as e:  # pylint: disable=broad-except
+        _LOGGER.warning("Sidebar dashboard setup failed: %s", e)
+        return False
+
+
 def setup_lovelace_dashboard(ha_url: str, token: str) -> bool:
     """Create a Lovelace dashboard with all wrtmanager cards via websocket API."""
     try:
@@ -395,28 +474,7 @@ def setup_lovelace_dashboard(ha_url: str, token: str) -> bool:
 
                 # Create dashboard with all wrtmanager cards
                 await ws.send_json(
-                    {
-                        "id": 2,
-                        "type": "lovelace/config/save",
-                        "config": {
-                            "title": "WrtManager",
-                            "views": [
-                                {
-                                    "title": "Network Overview",
-                                    "path": "network",
-                                    "cards": [
-                                        {"type": "custom:router-health-card"},
-                                        {"type": "custom:network-devices-card"},
-                                        {"type": "custom:network-topology-card"},
-                                        {"type": "custom:signal-heatmap-card"},
-                                        {"type": "custom:roaming-activity-card"},
-                                        {"type": "custom:interface-health-card"},
-                                        {"type": "custom:wifi-networks-card"},
-                                    ],
-                                }
-                            ],
-                        },
-                    }
+                    {"id": 2, "type": "lovelace/config/save", "config": DASHBOARD_CONFIG}
                 )
                 result = await ws.receive_json()
                 if result.get("success"):
@@ -448,7 +506,8 @@ def resolve_router_configs(
     if router_hosts:
         hosts = [h.strip() for h in router_hosts.split(",") if h.strip()]
         return [
-            {"host": host, "name": f"Router {host}", "username": username, "password": password}
+            # name is filled in from the router's hostname by preflight_routers
+            {"host": host, "name": None, "username": username, "password": password}
             for host in hosts
         ]
 
@@ -465,6 +524,79 @@ def resolve_router_configs(
 
     with open(port_file) as f:
         return json.load(f).get("routers", [])
+
+
+UBUS_NULL_SESSION = "0" * 32
+
+
+def _ubus_call(url: str, session: str, obj: str, method: str, params: dict, ctx) -> list:
+    body = json.dumps(
+        {"jsonrpc": "2.0", "id": 1, "method": "call", "params": [session, obj, method, params]}
+    ).encode()
+    req = Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+    with urlopen(req, timeout=5, context=ctx) as resp:
+        return json.loads(resp.read().decode()).get("result") or []
+
+
+def probe_router(host: str, username: str, password: str) -> tuple[bool, str]:
+    """Log in to a router's ubus API the way the integration will.
+
+    Returns (True, hostname) on success, hostname from system.board ("" if
+    the ACL hides it), or (False, reason) when the router can't be used.
+    """
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE  # routers mostly use self-signed certificates
+
+    reason = "no answer"
+    for scheme in ("http", "https"):
+        url = f"{scheme}://{host}/ubus"
+        try:
+            result = _ubus_call(
+                url,
+                UBUS_NULL_SESSION,
+                "session",
+                "login",
+                {"username": username, "password": password},
+                ctx,
+            )
+        except (HTTPError, URLError, OSError, ValueError) as e:
+            reason = f"{url}: {getattr(e, 'reason', e)}"
+            continue
+        if len(result) < 2 or result[0] != 0:
+            return False, f"login as '{username}' rejected (wrong password or no rpcd user?)"
+        session = result[1].get("ubus_rpc_session", "")
+        try:
+            board = _ubus_call(url, session, "system", "board", {}, ctx)
+            hostname = board[1].get("hostname", "") if len(board) > 1 and board[0] == 0 else ""
+        except (HTTPError, URLError, OSError, ValueError):
+            hostname = ""
+        return True, hostname
+    return False, reason
+
+
+def preflight_routers(router_configs: list[dict], probe=probe_router) -> list[dict]:
+    """Keep the routers that answer, naming unnamed ones after their hostname.
+
+    One unreachable router (say, a typo in its IP) is reported and skipped
+    instead of failing the whole setup.
+    """
+    usable = []
+    for rc in router_configs:
+        ok, detail = probe(rc["host"], rc.get("username", "hass"), rc.get("password", ""))
+        if not ok:
+            _LOGGER.warning("Skipping router %s: %s", rc["host"], detail)
+            continue
+        if not rc.get("name"):
+            rc = {**rc, "name": detail or f"Router {rc['host']}"}
+        usable.append(rc)
+
+    # The integration names devices and entities after routers: keep names unique
+    names = [rc["name"] for rc in usable]
+    return [
+        {**rc, "name": f"{rc['name']} ({rc['host']})"} if names.count(rc["name"]) > 1 else rc
+        for rc in usable
+    ]
 
 
 def main():
@@ -532,6 +664,11 @@ def main():
         _LOGGER.error("No router configs - provide --mock-port-file or --router-hosts")
         sys.exit(1)
 
+    router_configs = preflight_routers(router_configs)
+    if not router_configs:
+        _LOGGER.error("None of the routers answered; nothing to set up")
+        sys.exit(1)
+
     # Wait for HA
     wait_for_ha(ha_url)
 
@@ -568,9 +705,11 @@ def main():
     # Setup Lovelace dashboard (wait a moment for integration entities to load)
     time.sleep(3)
     setup_lovelace_dashboard(ha_url, token)
+    setup_sidebar_dashboard(ha_url, token)
 
     _LOGGER.info("HA setup complete!")
     _LOGGER.info("  URL: %s", ha_url)
+    _LOGGER.info("  Dashboard: %s/%s", ha_url, DASHBOARD_URL_PATH)
     _LOGGER.info("  User: %s / %s", DEFAULT_USER, DEFAULT_PASSWORD)
     _LOGGER.info("  Routers: %d configured", len(router_configs))
 
