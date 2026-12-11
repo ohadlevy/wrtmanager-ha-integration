@@ -86,6 +86,20 @@ def _wait_loaded(ha_api, entry_id, timeout=60):
     raise AssertionError(f"Config entry not loaded after edit, state={state}")
 
 
+def _wait_stable_states(ha_api, timeout=90, settle=3):
+    """Wait until no entities are being added or removed (e.g. right after HA starts)."""
+    deadline = time.time() + timeout
+    previous, stable = None, 0
+    while time.time() < deadline:
+        current = {s["entity_id"] for s in ha_api("/api/states")}
+        stable = stable + 1 if current == previous else 0
+        if stable >= settle:
+            return
+        previous = current
+        time.sleep(2)
+    raise AssertionError("Entities kept changing; HA did not settle")
+
+
 # Pairs of names for the same router: loopback, and the dev/env.sh mocks
 ALT_HOST_NAMES = (
     ("127.0.0.1", "localhost"),
@@ -130,6 +144,9 @@ def test_edit_router_host_and_name_keeps_entities(ha_api, wrt_entry, socket_enab
     assert device_id, f"No device found for router {old_host}"
     area_before = _template(f"{{{{ area_id('{device_id}') }}}}")
     entities_before = _router_entities(device_id)
+    # Right after an HA restart entities are still being added; compare settled states
+    _wait_loaded(ha_api, entry_id)
+    _wait_stable_states(ha_api)
     states_before = {s["entity_id"]: s["state"] for s in ha_api("/api/states")}
     assert entities_before, "Router device has no entities"
 
@@ -137,7 +154,7 @@ def test_edit_router_host_and_name_keeps_entities(ha_api, wrt_entry, socket_enab
         result = _edit_router(entry_id, 0, new_host, new_name)
         assert result["type"] == "create_entry", result
         _wait_loaded(ha_api, entry_id)
-        time.sleep(3)
+        _wait_stable_states(ha_api)
 
         assert (
             _template(f"{{{{ device_attr('{device_id}', 'identifiers') | list }}}}").find(new_host)

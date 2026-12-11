@@ -36,6 +36,7 @@ from .const import (
     classify_signal_quality,
 )
 from .coordinator import WrtManagerCoordinator
+from .registry_helpers import get_device, via_device_kwargs
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -250,7 +251,7 @@ async def _create_ssid_entities(
             )
 
             # Check if this router is assigned to an area
-            router_device = device_registry.async_get_device(identifiers={(DOMAIN, router_host)})
+            router_device = get_device(device_registry, identifier=(DOMAIN, router_host))
             if router_device and router_device.area_id:
                 area = area_registry.async_get_area(router_device.area_id)
                 if area:
@@ -299,8 +300,8 @@ async def _create_ssid_entities(
                 # Filter instances for this area
                 area_instances = []
                 for instance in ssid_group["ssid_instances"]:
-                    router_device = device_registry.async_get_device(
-                        identifiers={(DOMAIN, instance["router_host"])}
+                    router_device = get_device(
+                        device_registry, identifier=(DOMAIN, instance["router_host"])
                     )
                     if router_device and router_device.area_id:
                         area = area_registry.async_get_area(router_device.area_id)
@@ -463,22 +464,19 @@ class WrtGlobalSSIDBinarySensor(CoordinatorEntity, BinarySensorEntity):
     def device_info(self) -> DeviceInfo:
         """Return device information for grouping."""
         # Check if first router device exists before using it as via_device
-        via_device_id = None
+        router_device = None
         if self._ssid_group.get("routers"):
             first_router_host = self._ssid_group["routers"][0]
-            device_registry = dr.async_get(self.hass)
-            router_device = device_registry.async_get_device(
-                identifiers={(DOMAIN, first_router_host)}
+            router_device = get_device(
+                dr.async_get(self.hass), identifier=(DOMAIN, first_router_host)
             )
-            if router_device:
-                via_device_id = (DOMAIN, first_router_host)
 
         return DeviceInfo(
             identifiers={(DOMAIN, f"global_ssid_{self._ssid_name}")},
             name=f"Global {self._ssid_name}",
             manufacturer="WrtManager",
             model="Global SSID Controller",
-            via_device=via_device_id,
+            **via_device_kwargs(router_device),
         )
 
     def _get_current_ssid_data(
@@ -551,8 +549,8 @@ class WrtGlobalSSIDBinarySensor(CoordinatorEntity, BinarySensorEntity):
                                     global_ssids["routers"].append(router_host)
 
                                 # Check router area assignment
-                                router_device = device_registry.async_get_device(
-                                    identifiers={(DOMAIN, router_host)}
+                                router_device = get_device(
+                                    device_registry, identifier=(DOMAIN, router_host)
                                 )
                                 if router_device and router_device.area_id:
                                     area = area_registry.async_get_area(router_device.area_id)
@@ -665,15 +663,12 @@ class WrtAreaSSIDBinarySensor(CoordinatorEntity, BinarySensorEntity):
     def device_info(self) -> DeviceInfo:
         """Return device information for grouping."""
         # Check if first router device exists before using it as via_device
-        via_device_id = None
+        router_device = None
         if self._area_instances:
             first_router_host = self._area_instances[0]["router_host"]
-            device_registry = dr.async_get(self.hass)
-            router_device = device_registry.async_get_device(
-                identifiers={(DOMAIN, first_router_host)}
+            router_device = get_device(
+                dr.async_get(self.hass), identifier=(DOMAIN, first_router_host)
             )
-            if router_device:
-                via_device_id = (DOMAIN, first_router_host)
 
         return DeviceInfo(
             identifiers={(DOMAIN, f"area_{self._area_name}_{self._ssid_name}")},
@@ -681,7 +676,7 @@ class WrtAreaSSIDBinarySensor(CoordinatorEntity, BinarySensorEntity):
             manufacturer="WrtManager",
             model="Area SSID Controller",
             suggested_area=self._area_name,
-            via_device=via_device_id,
+            **via_device_kwargs(router_device),
         )
 
     def _get_current_ssid_data(
@@ -807,13 +802,10 @@ class WrtDevicePresenceSensor(CoordinatorEntity, BinarySensorEntity):
         router_host = device_data.get(ATTR_ROUTER) if device_data else self._router_host
 
         # Check if router device exists before using it as via_device
-        via_device_id = None
+        router_device = None
         if router_host:
-            device_registry = dr.async_get(self.hass)
-            router_device = device_registry.async_get_device(identifiers={(DOMAIN, router_host)})
-            if router_device:
-                via_device_id = (DOMAIN, router_host)
-            else:
+            router_device = get_device(dr.async_get(self.hass), identifier=(DOMAIN, router_host))
+            if not router_device:
                 _LOGGER.debug(
                     "Router device %s not found in device registry, skipping via_device",
                     router_host,
@@ -827,7 +819,7 @@ class WrtDevicePresenceSensor(CoordinatorEntity, BinarySensorEntity):
             "identifiers": {(DOMAIN, self._mac)},
             "connections": {(CONNECTION_NETWORK_MAC, self._mac)},
             "sw_version": self._get_device_firmware(device_data),
-            "via_device": via_device_id,
+            **via_device_kwargs(router_device),
             # Note: No configuration_url for connected devices - they don't have web interfaces
             # Only routers/infrastructure devices should have configuration_url
         }
@@ -875,7 +867,7 @@ class WrtDevicePresenceSensor(CoordinatorEntity, BinarySensorEntity):
 
         # Get router device to check its area assignment
         device_registry = dr.async_get(self.hass)
-        router_device = device_registry.async_get_device(identifiers={(DOMAIN, router_host)})
+        router_device = get_device(device_registry, identifier=(DOMAIN, router_host))
 
         if router_device and router_device.area_id:
             area_registry = ar.async_get(self.hass)
@@ -889,14 +881,14 @@ class WrtDevicePresenceSensor(CoordinatorEntity, BinarySensorEntity):
         """Get existing device from device registry."""
         device_registry = dr.async_get(self.hass)
         # Look for device by MAC connection (most reliable for device merging)
-        existing_device = device_registry.async_get_device(
-            connections={(CONNECTION_NETWORK_MAC, self._mac)}
+        existing_device = get_device(
+            device_registry, connection=(CONNECTION_NETWORK_MAC, self._mac)
         )
         if existing_device:
             return existing_device
 
         # Also check by our integration's identifier
-        existing_device = device_registry.async_get_device(identifiers={(DOMAIN, self._mac)})
+        existing_device = get_device(device_registry, identifier=(DOMAIN, self._mac))
         return existing_device
 
     def _get_device_name(self, device_data: Dict[str, Any] | None) -> str:

@@ -87,10 +87,11 @@ class TestDeviceRegistryFixes:
         mock_hass = Mock()
         mock_device_registry = Mock()
         mock_router_device = Mock()
+        mock_router_device.id = "router-device-id"
 
         with patch("custom_components.wrtmanager.binary_sensor.dr") as mock_dr:
             mock_dr.async_get.return_value = mock_device_registry
-            mock_device_registry.async_get_device.return_value = mock_router_device
+            mock_device_registry.async_get_devices.return_value = [mock_router_device]
 
             sensor = WrtDevicePresenceSensor(
                 coordinator=mock_coordinator,
@@ -101,8 +102,9 @@ class TestDeviceRegistryFixes:
 
             device_info = sensor.device_info
 
-            # Should have via_device since router exists
-            assert device_info["via_device"] == (DOMAIN, "192.168.1.1")
+            # Linked to the router by device id (via_device is deprecated in HA 2026.10+)
+            assert device_info["via_device_id"] == "router-device-id"
+            assert "via_device" not in device_info
 
     def test_via_device_with_missing_router(self, mock_coordinator, mock_config_entry):
         """Test via_device is None when router device doesn't exist."""
@@ -111,7 +113,7 @@ class TestDeviceRegistryFixes:
 
         with patch("custom_components.wrtmanager.binary_sensor.dr") as mock_dr:
             mock_dr.async_get.return_value = mock_device_registry
-            mock_device_registry.async_get_device.return_value = None  # Router doesn't exist
+            mock_device_registry.async_get_devices.return_value = []  # Router doesn't exist
 
             sensor = WrtDevicePresenceSensor(
                 coordinator=mock_coordinator,
@@ -122,8 +124,9 @@ class TestDeviceRegistryFixes:
 
             device_info = sensor.device_info
 
-            # Should not have via_device since router doesn't exist
-            assert device_info["via_device"] is None
+            # No parent link since router doesn't exist
+            assert "via_device_id" not in device_info
+            assert "via_device" not in device_info
 
     def test_device_info_identifiers(self, mock_coordinator, mock_config_entry):
         """Test device info identifiers are correct."""

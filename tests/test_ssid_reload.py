@@ -53,6 +53,7 @@ def _registries(monkeypatch):
 
     device_registry = Mock()
     device_registry.async_get_device = Mock(return_value=None)
+    device_registry.async_get_devices = Mock(return_value=[])
     monkeypatch.setattr(bs.dr, "async_get", lambda hass: device_registry)
     monkeypatch.setattr(bs.ar, "async_get", lambda hass: Mock())
 

@@ -40,8 +40,14 @@ class UbusClient:
         timeout: int = 10,
         use_https: bool = False,
         verify_ssl: bool = False,
+        reported_failures: Optional[set] = None,
     ) -> None:
-        """Initialize the ubus client."""
+        """Initialize the ubus client.
+
+        reported_failures: optional set to record failures already logged at
+        WARNING; pass the same set across client instances (e.g. reloads) so a
+        known failure isn't reported again.
+        """
         self.host = host
         self.username = username
         self.password = password
@@ -53,7 +59,9 @@ class UbusClient:
         self._session: Optional[aiohttp.ClientSession] = None
         # Failures already reported at WARNING, keyed by (service, method, code).
         # Repeats are logged at DEBUG until the call succeeds again.
-        self._reported_failures: set[tuple[str, str, Any]] = set()
+        self._reported_failures: set[tuple[str, str, Any]] = (
+            reported_failures if reported_failures is not None else set()
+        )
 
     def _log_failure(self, service: str, method: str, code: Any, msg: str, *args: Any) -> None:
         """Log a failed ubus call at WARNING the first time, DEBUG on repeats."""
@@ -66,10 +74,9 @@ class UbusClient:
 
     def _clear_failures(self, service: str, method: str) -> None:
         """Forget reported failures for a call that now succeeds."""
-        if self._reported_failures:
-            self._reported_failures = {
-                key for key in self._reported_failures if key[:2] != (service, method)
-            }
+        # Mutate in place: the set may be shared across client instances
+        for key in [key for key in self._reported_failures if key[:2] == (service, method)]:
+            self._reported_failures.discard(key)
 
     async def authenticate(self) -> Optional[str]:
         """Authenticate with the router and return session ID."""
@@ -151,9 +158,12 @@ class UbusClient:
                 _LOGGER.debug("Authentication failed for %s: No session ID in response", self.host)
                 raise UbusAuthenticationError("No session ID returned")
 
+        except UbusAuthenticationError:
+            raise
         except Exception as ex:
             _LOGGER.debug("Authentication error for %s: %s", self.host, ex)
-            raise UbusAuthenticationError(f"Authentication failed: {ex}")
+            # Keep the cause so callers can tell "unreachable" from "rejected"
+            raise UbusAuthenticationError(f"Authentication failed: {ex}") from ex
 
     async def call_ubus(
         self, session_id: str, service: str, method: str, params: Dict[str, Any]
