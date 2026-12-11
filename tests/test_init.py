@@ -261,3 +261,24 @@ async def test_async_unload_entry_shutdown_not_called_on_failure():
     assert result is False
     mock_coordinator.async_shutdown.assert_not_called()
     assert config_entry.entry_id in mock_hass.data[DOMAIN]
+
+
+@pytest.mark.asyncio
+async def test_update_listener_reloads_through_home_assistant():
+    """The update listener must use HA's reload, not unload/setup directly.
+
+    Calling async_unload_entry/async_setup_entry by hand races with the reload an
+    options flow triggers and leaves the entry in FAILED_UNLOAD.
+    """
+    from custom_components.wrtmanager import async_reload_entry
+
+    mock_hass = _make_hass()
+    mock_hass.config_entries.async_reload = AsyncMock(return_value=True)
+    entry = Mock()
+    entry.entry_id = "entry1"
+
+    await async_reload_entry(mock_hass, entry)
+
+    mock_hass.config_entries.async_reload.assert_awaited_once_with("entry1")
+    mock_hass.config_entries.async_unload_platforms.assert_not_called()
+    mock_hass.config_entries.async_forward_entry_setups.assert_not_called()

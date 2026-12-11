@@ -63,7 +63,7 @@ def mock_area_registry():
 
 
 @pytest.fixture
-def mock_hass_with_registries(mock_device_registry, mock_area_registry):
+def mock_hass_with_registries(mock_device_registry, mock_area_registry, monkeypatch):
     """Create a mock Home Assistant with registries."""
     hass = Mock()
 
@@ -78,8 +78,8 @@ def mock_hass_with_registries(mock_device_registry, mock_area_registry):
     from homeassistant.helpers import area_registry as ar
     from homeassistant.helpers import device_registry as dr
 
-    ar.async_get = Mock(return_value=mock_area_registry)
-    dr.async_get = Mock(return_value=mock_device_registry)
+    monkeypatch.setattr(ar, "async_get", Mock(return_value=mock_area_registry))
+    monkeypatch.setattr(dr, "async_get", Mock(return_value=mock_device_registry))
 
     return hass
 
@@ -162,7 +162,11 @@ def sample_config_entry():
 
 @pytest.fixture
 def mock_hass_with_coordinator(
-    sample_coordinator_data, sample_config_entry, mock_device_registry, mock_area_registry
+    sample_coordinator_data,
+    sample_config_entry,
+    mock_device_registry,
+    mock_area_registry,
+    monkeypatch,
 ):
     """Create a mock hass with coordinator for multi-coordinator tests."""
     coordinator = Mock(spec=WrtManagerCoordinator)
@@ -180,8 +184,8 @@ def mock_hass_with_coordinator(
     from homeassistant.helpers import area_registry as ar
     from homeassistant.helpers import device_registry as dr
 
-    ar.async_get = Mock(return_value=mock_area_registry)
-    dr.async_get = Mock(return_value=mock_device_registry)
+    monkeypatch.setattr(ar, "async_get", Mock(return_value=mock_area_registry))
+    monkeypatch.setattr(dr, "async_get", Mock(return_value=mock_device_registry))
 
     return mock_hass, coordinator
 
@@ -383,7 +387,12 @@ class TestAreaBasedSSIDGrouping:
         assert len(attributes["disabled_routers"]) == 3
 
     def test_ssid_sensor_no_area_assignment(
-        self, sample_coordinator_data, sample_config_entry, mock_device_registry, mock_area_registry
+        self,
+        sample_coordinator_data,
+        sample_config_entry,
+        mock_device_registry,
+        mock_area_registry,
+        monkeypatch,
     ):
         """Test SSID sensor behavior when routers have no area assignment."""
         # Create a coordinator with only the Kitchen router (no area)
@@ -434,8 +443,8 @@ class TestAreaBasedSSIDGrouping:
         from homeassistant.helpers import area_registry as ar
         from homeassistant.helpers import device_registry as dr
 
-        ar.async_get = Mock(return_value=mock_area_registry)
-        dr.async_get = Mock(return_value=mock_device_registry)
+        monkeypatch.setattr(ar, "async_get", Mock(return_value=mock_area_registry))
+        monkeypatch.setattr(dr, "async_get", Mock(return_value=mock_device_registry))
 
         # Test attributes show no areas assigned
         attributes = sensor.extra_state_attributes

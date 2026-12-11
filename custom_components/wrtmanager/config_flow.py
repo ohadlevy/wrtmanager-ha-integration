@@ -15,6 +15,8 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResult
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 
 from .const import (
     CONF_ROUTER_DESCRIPTION,
@@ -154,6 +156,86 @@ async def validate_router_connection(hass: HomeAssistant, data: dict[str, Any]) 
             await ubus_client.close()
         except Exception as ex:
             _LOGGER.debug("Error closing ubus client connection: %s", ex)
+
+
+def _safe_router_name(name: str) -> str:
+    """Return the router name as used in entity unique IDs."""
+    return name.lower().replace(" ", "_").replace("-", "_")
+
+
+def _get_router_device(
+    device_registry: dr.DeviceRegistry, host: str, config_entry_id: str
+) -> dr.DeviceEntry | None:
+    """Look up a router device of this config entry by host."""
+    identifier = (DOMAIN, host)
+    # async_get_device is deprecated in newer Home Assistant releases
+    if hasattr(device_registry, "async_get_device_by_identifier"):
+        return device_registry.async_get_device_by_identifier(identifier, config_entry_id)
+    return device_registry.async_get_device(identifiers={identifier})
+
+
+def migrate_router_registry(
+    hass: HomeAssistant,
+    entry: config_entries.ConfigEntry,
+    old_host: str,
+    new_host: str,
+    old_name: str,
+    new_name: str,
+) -> None:
+    """Carry a router's device and entities over to its new host and name.
+
+    The router device is identified by its host, system and interface entities
+    by its name, and disconnect buttons by its host. Without this, editing a
+    router would leave an orphaned device and entities behind and create new
+    ones, losing entity IDs, areas and history.
+    """
+    device_registry = dr.async_get(hass)
+    entity_registry = er.async_get(hass)
+
+    router_device = _get_router_device(device_registry, old_host, entry.entry_id)
+
+    if new_host != old_host and router_device is not None:
+        if _get_router_device(device_registry, new_host, entry.entry_id) is None:
+            device_registry.async_update_device(
+                router_device.id, new_identifiers={(DOMAIN, new_host)}
+            )
+        else:
+            _LOGGER.warning(
+                "A device for %s already exists; not migrating device of %s", new_host, old_host
+            )
+
+    renames: list[tuple[er.RegistryEntry, str]] = []
+    old_safe_name = f"wrtmanager_{_safe_router_name(old_name)}_"
+    new_safe_name = f"wrtmanager_{_safe_router_name(new_name)}_"
+    old_host_prefix = f"{DOMAIN}_{old_host.replace('.', '_')}_"
+    new_host_prefix = f"{DOMAIN}_{new_host.replace('.', '_')}_"
+
+    for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
+        unique_id = entity.unique_id
+        if (
+            old_safe_name != new_safe_name
+            and router_device is not None
+            and entity.device_id == router_device.id
+            and unique_id.startswith(old_safe_name)
+        ):
+            renames.append((entity, new_safe_name + unique_id[len(old_safe_name) :]))
+        elif (
+            old_host_prefix != new_host_prefix
+            and entity.domain == "button"
+            and unique_id.startswith(old_host_prefix)
+            and unique_id.endswith("_disconnect")
+        ):
+            renames.append((entity, new_host_prefix + unique_id[len(old_host_prefix) :]))
+
+    for entity, new_unique_id in renames:
+        if entity_registry.async_get_entity_id(entity.domain, entity.platform, new_unique_id):
+            _LOGGER.warning(
+                "Entity with unique ID %s already exists; not migrating %s",
+                new_unique_id,
+                entity.entity_id,
+            )
+            continue
+        entity_registry.async_update_entity(entity.entity_id, new_unique_id=new_unique_id)
 
 
 class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -383,6 +465,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
         super().__init__()
         self._config_entry = config_entry
         self.selected_router_index: int | None = None
+        self._remove_router_index: int | None = None
 
     @property
     def config_entry(self) -> config_entries.ConfigEntry:
@@ -395,7 +478,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             action = user_input.get("action")
             if action == "scan_interval":
                 return await self.async_step_scan_interval()
-            elif action == "router_credentials":
+            elif action == "edit_router":
                 return await self.async_step_select_router()
             elif action == "add_router":
                 return await self.async_step_add_router()
@@ -410,7 +493,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                     vol.Required("action"): vol.In(
                         {
                             "scan_interval": "Configure Polling Interval",
-                            "router_credentials": "Update Router Credentials",
+                            "edit_router": "Edit Router",
                             "add_router": "Add New Router",
                             "remove_router": "Remove Router",
                         }
@@ -458,7 +541,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
     async def async_step_select_router(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Select router to update credentials for."""
+        """Select router to edit."""
         routers = self.config_entry.data.get(CONF_ROUTERS, [])
 
         if not routers:
@@ -467,11 +550,11 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
         if len(routers) == 1:
             # Only one router, skip selection step
             self.selected_router_index = 0
-            return await self.async_step_update_credentials()
+            return await self.async_step_edit_router()
 
         if user_input is not None:
             self.selected_router_index = int(user_input["router"])
-            return await self.async_step_update_credentials()
+            return await self.async_step_edit_router()
 
         # Create router selection schema
         router_options = {
@@ -482,85 +565,111 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
         return self.async_show_form(
             step_id="select_router",
             data_schema=vol.Schema({vol.Required("router"): vol.In(router_options)}),
-            description_placeholders={
-                "description": "Select the router you want to update credentials for:"
-            },
+            description_placeholders={"description": "Select the router you want to edit:"},
         )
 
-    async def async_step_update_credentials(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Update router credentials."""
-        errors = {}
+    async def async_step_edit_router(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """Edit a router's host, name, credentials and description."""
+        errors: dict[str, str] = {}
+        routers = list(self.config_entry.data[CONF_ROUTERS])
+        current_router = routers[self.selected_router_index]
+        old_host = current_router[CONF_ROUTER_HOST]
+        old_name = current_router[CONF_ROUTER_NAME]
 
         if user_input is not None:
-            routers = list(self.config_entry.data[CONF_ROUTERS])
-            current_router = routers[self.selected_router_index]
+            new_host = user_input[CONF_HOST].strip()
+            new_name = user_input[CONF_NAME].strip()
+            # A blank password keeps the stored one
+            password = user_input.get(CONF_PASSWORD) or current_router[CONF_ROUTER_PASSWORD]
 
-            # Create updated router config
-            updated_router = dict(current_router)
-            updated_router[CONF_ROUTER_USERNAME] = user_input[CONF_ROUTER_USERNAME]
-            updated_router[CONF_ROUTER_PASSWORD] = user_input[CONF_ROUTER_PASSWORD]
+            for i, router in enumerate(routers):
+                if i == self.selected_router_index:
+                    continue
+                if router[CONF_ROUTER_HOST] == new_host:
+                    errors["base"] = "already_configured"
+                elif _safe_router_name(router[CONF_ROUTER_NAME]) == _safe_router_name(new_name):
+                    errors["base"] = "name_in_use"
 
-            # Validate new credentials
-            try:
-                await validate_router_connection(
-                    self.hass,
+            if not errors:
+                validation_data = {
+                    CONF_HOST: new_host,
+                    CONF_NAME: new_name,
+                    CONF_USERNAME: user_input[CONF_USERNAME],
+                    CONF_PASSWORD: password,
+                }
+                if new_host == old_host:
+                    # Same router, keep its known protocol settings
+                    validation_data[CONF_ROUTER_USE_HTTPS] = current_router.get(
+                        CONF_ROUTER_USE_HTTPS, DEFAULT_USE_HTTPS
+                    )
+                    validation_data[CONF_ROUTER_VERIFY_SSL] = current_router.get(
+                        CONF_ROUTER_VERIFY_SSL, DEFAULT_VERIFY_SSL
+                    )
+                try:
+                    info = await validate_router_connection(self.hass, validation_data)
+                except CannotConnect:
+                    errors["base"] = "cannot_connect"
+                except InvalidAuth:
+                    errors["base"] = "invalid_auth"
+                except Exception:  # pylint: disable=broad-except
+                    _LOGGER.exception("Unexpected error validating router %s", new_host)
+                    errors["base"] = "unknown"
+
+            if not errors:
+                updated_router = dict(current_router)
+                updated_router.update(
                     {
-                        CONF_HOST: current_router[CONF_ROUTER_HOST],
-                        CONF_NAME: current_router[CONF_ROUTER_NAME],
-                        CONF_USERNAME: user_input[CONF_ROUTER_USERNAME],
-                        CONF_PASSWORD: user_input[CONF_ROUTER_PASSWORD],
-                        CONF_ROUTER_USE_HTTPS: current_router.get(
-                            CONF_ROUTER_USE_HTTPS, DEFAULT_USE_HTTPS
-                        ),
-                        CONF_ROUTER_VERIFY_SSL: current_router.get(
-                            CONF_ROUTER_VERIFY_SSL, DEFAULT_VERIFY_SSL
-                        ),
-                    },
+                        CONF_ROUTER_HOST: new_host,
+                        CONF_ROUTER_NAME: new_name,
+                        CONF_ROUTER_USERNAME: user_input[CONF_USERNAME],
+                        CONF_ROUTER_PASSWORD: password,
+                        CONF_ROUTER_DESCRIPTION: user_input.get(CONF_ROUTER_DESCRIPTION, ""),
+                        CONF_ROUTER_USE_HTTPS: info["use_https"],
+                        CONF_ROUTER_VERIFY_SSL: info["verify_ssl"],
+                    }
                 )
-
-                # Update the router configuration
                 routers[self.selected_router_index] = updated_router
 
-                # Update the config entry
+                migrate_router_registry(
+                    self.hass, self.config_entry, old_host, new_host, old_name, new_name
+                )
+
                 new_data = dict(self.config_entry.data)
                 new_data[CONF_ROUTERS] = routers
-
                 self.hass.config_entries.async_update_entry(self.config_entry, data=new_data)
 
-                # Reload the integration to apply new credentials
+                # Reload the integration to apply the new settings
                 await self.hass.config_entries.async_reload(self.config_entry.entry_id)
 
                 return self.async_create_entry(
                     title="", data=self.config_entry.options  # Keep existing options unchanged
                 )
 
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except InvalidAuth:
-                errors["base"] = "invalid_auth"
-            except Exception:
-                errors["base"] = "unknown"
-
-        # Get current router details
-        routers = self.config_entry.data[CONF_ROUTERS]
-        current_router = routers[self.selected_router_index]
+        defaults = user_input or {
+            CONF_HOST: old_host,
+            CONF_NAME: old_name,
+            CONF_USERNAME: current_router.get(CONF_ROUTER_USERNAME, DEFAULT_USERNAME),
+            CONF_ROUTER_DESCRIPTION: current_router.get(CONF_ROUTER_DESCRIPTION, ""),
+        }
 
         return self.async_show_form(
-            step_id="update_credentials",
+            step_id="edit_router",
             data_schema=vol.Schema(
                 {
-                    vol.Required(
-                        CONF_ROUTER_USERNAME, default=current_router[CONF_ROUTER_USERNAME]
+                    vol.Required(CONF_HOST, default=defaults[CONF_HOST]): str,
+                    vol.Required(CONF_NAME, default=defaults[CONF_NAME]): str,
+                    vol.Required(CONF_USERNAME, default=defaults[CONF_USERNAME]): str,
+                    vol.Optional(CONF_PASSWORD): str,
+                    vol.Optional(
+                        CONF_ROUTER_DESCRIPTION,
+                        default=defaults.get(CONF_ROUTER_DESCRIPTION, ""),
                     ): str,
-                    vol.Required(CONF_ROUTER_PASSWORD): str,
                 }
             ),
             errors=errors,
             description_placeholders={
-                "router_name": current_router[CONF_ROUTER_NAME],
-                "router_host": current_router[CONF_ROUTER_HOST],
+                "router_name": old_name,
+                "router_host": old_host,
             },
         )
 
@@ -648,8 +757,8 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             return self.async_abort(reason="cannot_remove_last_router")
 
         if user_input is not None:
-            router_index = int(user_input["router"])
-            return await self.async_step_confirm_remove_router(router_index)
+            self._remove_router_index = int(user_input["router"])
+            return await self.async_step_confirm_remove_router()
 
         # Create router selection schema
         router_options = {
@@ -664,9 +773,12 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
         )
 
     async def async_step_confirm_remove_router(
-        self, router_index: int, user_input: dict[str, Any] | None = None
+        self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         """Confirm router removal."""
+        # Home Assistant calls each step with only the submitted form data,
+        # so the selected router is kept on the flow.
+        router_index = self._remove_router_index
         routers = list(self.config_entry.data[CONF_ROUTERS])
         router_to_remove = routers[router_index]
 

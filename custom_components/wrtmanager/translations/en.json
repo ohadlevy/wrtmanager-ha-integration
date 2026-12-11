@@ -73,12 +73,19 @@
           "router": "Router"
         }
       },
-      "update_credentials": {
-        "title": "Update Router Credentials",
-        "description": "Update credentials for {router_name} ({router_host})",
+      "edit_router": {
+        "title": "Edit Router",
+        "description": "Edit settings for {router_name} ({router_host}). Leave the password blank to keep the current one.",
         "data": {
+          "host": "Hostname or IP Address",
+          "name": "Router Name",
           "username": "Username",
-          "password": "New Password"
+          "password": "Password (leave blank to keep current)",
+          "description": "Description (optional)"
+        },
+        "data_description": {
+          "host": "The router's connection is tested again before saving",
+          "name": "Renaming keeps existing entities, history and automations"
         }
       },
       "add_router": {
@@ -108,9 +115,11 @@
       }
     },
     "error": {
-      "cannot_connect": "Cannot connect to the router with new credentials. Please check the hostname/IP address and ensure the router is accessible.",
+      "cannot_connect": "Cannot connect to the router. Please check the hostname/IP address and ensure the router is accessible.",
       "invalid_auth": "Invalid authentication credentials. Please check the username and password.",
-      "unknown": "Unexpected error occurred while updating credentials."
+      "unknown": "Unexpected error occurred while updating the router.",
+      "already_configured": "Another router is already configured with this hostname or IP address.",
+      "name_in_use": "Another router already uses this name."
     },
     "abort": {
       "no_routers_configured": "No routers are configured. Please add a router first.",
