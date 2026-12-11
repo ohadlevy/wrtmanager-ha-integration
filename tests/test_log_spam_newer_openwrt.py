@@ -49,7 +49,8 @@ def _warnings(caplog, logger):
 
 class TestOpenWrt2512WirelessStatus:
     @pytest.mark.asyncio
-    async def test_invalid_argument_warns_once_across_polls(self, caplog):
+    async def test_invalid_argument_is_not_a_warning(self, caplog):
+        """25.12 always refuses network.wireless.status; the coordinator falls back to iwinfo."""
         make_request, calls = _responder(
             {("network.wireless", "status"): {"jsonrpc": "2.0", "id": 1, "result": [2]}}
         )
@@ -60,9 +61,8 @@ class TestOpenWrt2512WirelessStatus:
 
         assert results == [None] * 5
         assert calls == [("network.wireless", "status")] * 5
-        warnings = _warnings(caplog, UBUS_LOGGER)
-        assert len(warnings) == 1
-        assert "network.wireless.status failed with error code 2" in warnings[0].getMessage()
+        assert _warnings(caplog, UBUS_LOGGER) == []
+        assert any("network.wireless.status" in r.getMessage() for r in caplog.records)
 
     @pytest.mark.asyncio
     async def test_access_denied_warns_once(self, caplog):
@@ -174,8 +174,9 @@ class TestCoordinatorLogOnce:
         messages = [r.getMessage() for r in _warnings(caplog, COORD_LOGGER)]
         assert messages == [
             "No wireless interfaces found on 192.168.1.2",
-            "Router 192.168.1.2 - wireless status unavailable, SSID monitoring disabled. "
-            "Check previous logs for specific error codes.",
+            "Router 192.168.1.2 - wireless status unavailable (no network.wireless.status "
+            "or iwinfo data), SSID monitoring disabled. Enable debug logging for "
+            "custom_components.wrtmanager to see why.",
         ]
 
     @pytest.mark.asyncio
@@ -224,14 +225,14 @@ class TestAgainstMockRouters:
                 return [await client.get_wireless_status(session_id) for _ in range(3)]
 
     @pytest.mark.asyncio
-    async def test_openwrt_25_12_router_warns_once(self, caplog):
+    async def test_openwrt_25_12_router_is_quiet(self, caplog):
         router, config = _load_mock_router("router3")
         assert config["ucode_wireless"] is True
 
         results = await self._poll_wireless_status(router, caplog)
 
         assert results == [None] * 3
-        assert len(_warnings(caplog, UBUS_LOGGER)) == 1
+        assert _warnings(caplog, UBUS_LOGGER) == []
 
     @pytest.mark.asyncio
     async def test_older_router_returns_wireless_status(self, caplog):

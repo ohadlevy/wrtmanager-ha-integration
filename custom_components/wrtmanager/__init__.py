@@ -88,11 +88,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         async def _register_cards(_event: Event | None = None) -> None:
             try:
                 resources = hass.data["lovelace"].resources
-                if not any(r.get("url", "").startswith(CARDS_URL) for r in resources.async_items()):
+                existing = next(
+                    (r for r in resources.async_items() if r.get("url", "").startswith(CARDS_URL)),
+                    None,
+                )
+                if existing is None:
                     await resources.async_create_item(
                         {"res_type": "module", "url": CARDS_RESOURCE_URL}
                     )
                     _LOGGER.info("Registered WrtManager Lovelace cards v%s", CARDS_VERSION)
+                elif existing["url"] != CARDS_RESOURCE_URL:
+                    # After an upgrade the resource still carries the old ?v=, so
+                    # browsers keep serving the cached cards of the old version
+                    await resources.async_update_item(
+                        existing["id"], {"res_type": "module", "url": CARDS_RESOURCE_URL}
+                    )
+                    _LOGGER.info("Updated WrtManager Lovelace cards to v%s", CARDS_VERSION)
             except Exception:
                 _LOGGER.info(
                     "Could not auto-register Lovelace cards. "
