@@ -49,7 +49,8 @@
       "cannot_connect": "Cannot connect to the router. Please check the hostname/IP address and ensure the router is accessible.",
       "invalid_auth": "Invalid authentication credentials. Please check the username and password.",
       "timeout": "Connection timeout. Please check your network connection and router availability.",
-      "unknown": "Unexpected error occurred during setup."
+      "unknown": "Unexpected error occurred during setup.",
+      "already_configured": "A router with this hostname or IP address is already configured."
     },
     "abort": {
       "already_configured": "This router is already configured.",
