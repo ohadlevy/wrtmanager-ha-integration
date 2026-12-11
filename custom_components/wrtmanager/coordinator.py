@@ -174,7 +174,14 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
         successful_auths = 0
         for i, (host, result) in enumerate(zip(self.routers.keys(), auth_results)):
             if isinstance(result, Exception):
-                _LOGGER.error("Authentication failed for %s: %s", host, result)
+                self._report_once(
+                    host,
+                    "unreachable",
+                    logging.ERROR,
+                    "Router %s is unreachable, skipping it until it recovers: %s",
+                    host,
+                    result,
+                )
                 self.sessions.pop(host, None)
             else:
                 self.sessions[host] = result
@@ -208,8 +215,19 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
 
         for i, (host, result) in enumerate(zip(self.sessions.keys(), router_data_results)):
             if isinstance(result, Exception):
-                _LOGGER.error("Data collection failed for %s: %s", host, result)
+                self._report_once(
+                    host,
+                    "unreachable",
+                    logging.ERROR,
+                    "Router %s is unreachable, skipping it until it recovers: %s",
+                    host,
+                    result,
+                )
                 continue
+
+            if (host, "unreachable") in self._reported:
+                _LOGGER.info("Router %s is reachable again", host)
+                self._clear_report(host, "unreachable")
 
             (
                 wifi_devices,
@@ -345,7 +363,7 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
 
                 # Calculate exponential backoff delay
                 delay = base_delay * (2**attempt)
-                _LOGGER.warning(
+                _LOGGER.debug(
                     "Authentication failed for %s (attempt %d/%d): %s. Retrying in %.1f seconds",
                     host,
                     attempt + 1,
@@ -521,7 +539,7 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
                 )
 
         except Exception as ex:
-            _LOGGER.error("Error collecting data from %s: %s", host, ex)
+            _LOGGER.debug("Error collecting data from %s: %s", host, ex)
             raise UpdateFailed(f"Data collection failed for {host}: {ex}")
 
         # Build IP + logical name map from interface dump
