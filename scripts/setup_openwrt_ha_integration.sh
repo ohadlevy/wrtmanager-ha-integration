@@ -186,10 +186,14 @@ run_on_router "
 # 6. Detect DHCP capability and create appropriate ACL permissions
 echo "Step 6: Detecting DHCP capability and setting up access control permissions..."
 
-# Check if this router has DHCP configured
+# Check if this router serves DHCP. Access points usually keep the default
+# dhcp.lan section with "option ignore 1", so a section alone doesn't count:
+# luci-rpc is only granted where at least one DHCP pool is active.
 DHCP_ENABLED=$(run_on_router "
-    # Check if any DHCP section exists in the config
-    uci show dhcp 2>/dev/null | grep -E 'dhcp\\..*=dhcp' >/dev/null && echo 'yes' || echo 'no'
+    for s in \$(uci -q show dhcp | sed -n 's/^dhcp\\.\\([^.=]*\\)=dhcp\$/\\1/p'); do
+        [ \"\$(uci -q get dhcp.\$s.ignore)\" = 1 ] || { echo yes; exit 0; }
+    done
+    echo no
 ")
 
 if [[ "$DHCP_ENABLED" == "yes" ]]; then
@@ -210,14 +214,13 @@ run_on_router "
         \"description\": \"WrtManager Home Assistant integration access\",
         \"read\": {
             \"ubus\": {
-                \"hostapd.*\": [ \"get_clients\" ],
                 \"iwinfo\": [ \"assoclist\", \"devices\", \"info\" ],
                 \"system\": [ \"board\", \"info\" ],
                 \"uci\": [ \"get\" ],
                 \"network.wireless\": [ \"status\" ],
                 \"network.device\": [ \"status\" ],
                 \"network.interface\": [ \"dump\" ],
-                \"dhcp\": [ \"ipv4leases\", \"ipv6leases\" ]$LUCI_RPC_PERMISSION
+                \"dhcp\": [ \"ipv4leases\" ]$LUCI_RPC_PERMISSION
             }
         },
         \"write\": {
@@ -319,16 +322,6 @@ elif echo "$RESPONSE" | grep -q '"ubus_rpc_session"'; then
                 echo "✅ iwinfo assoclist working!"
             else
                 echo "⚠️  iwinfo assoclist failed - device discovery may be limited"
-            fi
-
-            # Test hostapd get_clients (official HA method)
-            echo "Testing hostapd get_clients on hostapd.$FIRST_DEVICE..."
-            HOSTAPD_RESPONSE=$(call_ubus_api "$SESSION_ID" "hostapd.$FIRST_DEVICE" "get_clients" "{}" 4)
-
-            if echo "$HOSTAPD_RESPONSE" | grep -q '"clients"'; then
-                echo "✅ hostapd get_clients working!"
-            else
-                echo "⚠️  hostapd get_clients failed - using iwinfo fallback"
             fi
         fi
     else
