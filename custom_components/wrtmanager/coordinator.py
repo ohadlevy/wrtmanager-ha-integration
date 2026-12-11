@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Set
 
@@ -45,6 +46,34 @@ from .device_manager import DeviceManager
 from .ubus_client import UbusClient, UbusClientError
 
 _LOGGER = logging.getLogger(__name__)
+
+
+_IWINFO_MODES = {
+    "Master": "ap",
+    "Client": "sta",
+    "Ad-Hoc": "adhoc",
+    "Mesh Point": "mesh",
+    "Monitor": "monitor",
+}
+
+
+def _iwinfo_encryption(encryption: Optional[Dict[str, Any]]) -> Optional[str]:
+    """Map an iwinfo encryption object to an OpenWrt encryption name (e.g. psk2)."""
+    if not isinstance(encryption, dict):
+        return None
+    if not encryption.get("enabled"):
+        return "none"
+    auth = set(encryption.get("authentication") or [])
+    wpa = set(encryption.get("wpa") or [])
+    if "owe" in auth:
+        return "owe"
+    if "sae" in auth:
+        return "sae-mixed" if "psk" in auth else "sae"
+    if "psk" in auth:
+        return "psk-mixed" if {1, 2} <= wpa else "psk" if wpa == {1} else "psk2"
+    if "802.1x" in auth:
+        return "wpa3" if 3 in wpa else "wpa2"
+    return encryption.get("description")
 
 
 class WrtManagerCoordinator(DataUpdateCoordinator):
@@ -346,11 +375,13 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
 
             # Build iwinfo SSID map for this router (real SSID, not ACL-masked config value)
             iwinfo_ssid_map: Dict[str, str] = {}
+            iwinfo_infos: Dict[str, Dict[str, Any]] = {}
             if interfaces:
                 for interface in interfaces:
                     iwinfo_info = await client.get_iwinfo_info(session_id, interface)
                     if iwinfo_info and iwinfo_info.get("ssid"):
                         iwinfo_ssid_map[interface] = iwinfo_info["ssid"]
+                        iwinfo_infos[interface] = iwinfo_info
 
             # Get system information for monitoring
             system_info = await client.get_system_info(session_id)
@@ -374,6 +405,21 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
                 host,
                 list(wireless_status.keys()) if wireless_status else None,
             )
+
+            # OpenWrt 25.12+ can't serve network.wireless.status over HTTP; build the
+            # same radio structure from iwinfo info, which the ACL already allows
+            if wireless_status is None and iwinfo_infos:
+                wireless_status = self._wireless_status_from_iwinfo(
+                    iwinfo_infos, network_interfaces, interface_dump
+                )
+                self._report_once(
+                    host,
+                    "wireless_status_iwinfo",
+                    logging.INFO,
+                    "Router %s - network.wireless.status unavailable (expected on OpenWrt "
+                    "25.12+), reading SSIDs from iwinfo instead",
+                    host,
+                )
 
             # Log detailed information about wireless status availability for SSID features
             if wireless_status is None:
@@ -545,6 +591,67 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
             enriched_devices.append(device)
 
         return enriched_devices
+
+    @staticmethod
+    def _wireless_status_from_iwinfo(
+        iwinfo_infos: Dict[str, Dict[str, Any]],
+        device_status: Optional[Dict[str, Any]],
+        interface_dump: Optional[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        """Build a network.wireless.status-shaped dict from iwinfo info results.
+
+        Only active interfaces appear in iwinfo, so disabled SSIDs are missing
+        rather than reported as off, and iwinfo has no hidden flag. The OpenWrt
+        network of each interface is recovered from bridge membership
+        (network.device status) and the logical interfaces (network.interface dump).
+        """
+        bridge_of: Dict[str, str] = {}
+        for dev_name, dev in (device_status or {}).items():
+            if isinstance(dev, dict):
+                for member in dev.get("bridge-members", []):
+                    bridge_of[member] = dev_name
+
+        network_of_device: Dict[str, str] = {}
+        for iface in (interface_dump or {}).get("interface", []):
+            name = iface.get("interface")
+            for dev in (iface.get("l3_device"), iface.get("device")):
+                if name and dev:
+                    network_of_device.setdefault(dev, name)
+
+        radios: Dict[str, Any] = {}
+        for ifname, info in iwinfo_infos.items():
+            phy = info.get("phy") or ifname.split("-")[0]
+            match = re.fullmatch(r"phy(\d+)", phy)
+            radio_name = f"radio{match.group(1)}" if match else phy
+
+            frequency = info.get("frequency") or 0
+            band = None
+            if frequency:
+                band = "2g" if frequency < 3000 else "5g" if frequency < 5925 else "6g"
+
+            network = network_of_device.get(bridge_of.get(ifname, ifname))
+
+            radio = radios.setdefault(
+                radio_name,
+                {
+                    "up": True,
+                    "source": "iwinfo",
+                    "config": {"channel": info.get("channel"), "band": band},
+                    "interfaces": [],
+                },
+            )
+            radio["interfaces"].append(
+                {
+                    "ifname": ifname,
+                    "config": {
+                        "mode": _IWINFO_MODES.get(info.get("mode"), str(info.get("mode")).lower()),
+                        "ssid": info.get("ssid"),
+                        "encryption": _iwinfo_encryption(info.get("encryption")),
+                        "network": [network] if network else [],
+                    },
+                }
+            )
+        return radios
 
     @staticmethod
     def _build_interface_network_map(
