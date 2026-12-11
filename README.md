@@ -2,6 +2,10 @@
 
 A comprehensive Home Assistant integration for managing OpenWrt networks with multi-AP roaming detection, network topology visualization, and custom Lovelace cards.
 
+![WrtManager dashboard in Home Assistant](https://raw.githubusercontent.com/ohadlevy/wrtmanager-ha-integration/screenshots/readme/dashboard.png)
+
+*Three OpenWrt routers in one dashboard: router health with live radio channels, network topology, signal strength and roaming.*
+
 ## Features
 
 ### Network Management
@@ -201,33 +205,12 @@ WrtManager ships with 7 custom Lovelace cards that auto-register on integration 
 
 ### Card Gallery
 
-#### Network Devices Card
-WiFi and wired clients grouped by access point, with real-time signal strength, IP/MAC, vendor recognition, and disconnect action.
-![Network Devices Card](https://raw.githubusercontent.com/ohadlevy/wrtmanager-ha-integration/screenshots/pr-154/network-devices-desktop.png)
-
-#### Router Health Card
-Per-router system health metrics including CPU load, memory utilization, cumulative network traffic, active SSIDs, and connected client count.
-![Router Health Card](https://raw.githubusercontent.com/ohadlevy/wrtmanager-ha-integration/screenshots/pr-154/router-health-desktop.png)
-
-#### Network Topology Card
-Radial visual topology mapping connected devices to their respective routers with color-coded signal quality indicators.
-![Network Topology Card](https://raw.githubusercontent.com/ohadlevy/wrtmanager-ha-integration/screenshots/pr-154/network-topology-desktop.png)
-
-#### WiFi Networks Card
-Unified view of all broadcast SSIDs across your network, showing supported frequency bands (2.4GHz / 5GHz), security types, and connected device counts.
-![WiFi Networks Card](https://raw.githubusercontent.com/ohadlevy/wrtmanager-ha-integration/screenshots/pr-154/wifi-networks-desktop.png)
-
-#### Signal Heatmap Card
-All wireless clients ranked by signal strength (dBm) with interactive quality filter chips (Poor, Fair, Good, Excellent).
-![Signal Heatmap Card](https://raw.githubusercontent.com/ohadlevy/wrtmanager-ha-integration/screenshots/pr-154/signal-heatmap-desktop.png)
-
-#### Roaming Activity Card
-Real-time IEEE 802.11r fast roaming monitor displaying current roaming clients and an event log of AP transitions.
-![Roaming Activity Card](https://raw.githubusercontent.com/ohadlevy/wrtmanager-ha-integration/screenshots/pr-154/roaming-activity-desktop.png)
-
-#### Interface Health Card
-Per-router network interface status displaying IP addresses, interface types, carrier state, and TX/RX error counters.
-![Interface Health Card](https://raw.githubusercontent.com/ohadlevy/wrtmanager-ha-integration/screenshots/pr-154/interface-health-desktop.png)
+<table>
+<tr><td width="50%" valign="top"><b>Network Devices</b><br>WiFi and wired clients grouped by access point, with signal strength, IP, vendor and a disconnect button.<br><br><img src="https://raw.githubusercontent.com/ohadlevy/wrtmanager-ha-integration/screenshots/readme/network-devices.png" alt="Network Devices card"></td><td width="50%" valign="top"><b>Router Health</b><br>Memory, load, traffic since boot, radio channels, SSIDs and client count for each router.<br><br><img src="https://raw.githubusercontent.com/ohadlevy/wrtmanager-ha-integration/screenshots/readme/router-health.png" alt="Router Health card"></td></tr>
+<tr><td width="50%" valign="top"><b>Network Topology</b><br>Which device is on which AP, colored by signal quality.<br><br><img src="https://raw.githubusercontent.com/ohadlevy/wrtmanager-ha-integration/screenshots/readme/network-topology.png" alt="Network Topology card"></td><td width="50%" valign="top"><b>WiFi Networks</b><br>Every SSID across your routers, with bands, security, and where it is on or off.<br><br><img src="https://raw.githubusercontent.com/ohadlevy/wrtmanager-ha-integration/screenshots/readme/wifi-networks.png" alt="WiFi Networks card"></td></tr>
+<tr><td width="50%" valign="top"><b>Signal Heatmap</b><br>All wireless clients ranked by signal, with Poor / Fair / Good / Excellent filters.<br><br><img src="https://raw.githubusercontent.com/ohadlevy/wrtmanager-ha-integration/screenshots/readme/signal-heatmap.png" alt="Signal Heatmap card"></td><td width="50%" valign="top"><b>Interface Health</b><br>Each router's interfaces with IP, link type, errors and traffic.<br><br><img src="https://raw.githubusercontent.com/ohadlevy/wrtmanager-ha-integration/screenshots/readme/interface-health.png" alt="Interface Health card"></td></tr>
+<tr><td width="50%" valign="top"><b>Roaming Activity</b><br>Devices moving between APs, as it happens.<br><br><img src="https://raw.githubusercontent.com/ohadlevy/wrtmanager-ha-integration/screenshots/readme/roaming-activity.png" alt="Roaming Activity card"></td><td width="50%"></td></tr>
+</table>
 
 ### Quick Start
 
@@ -273,8 +256,6 @@ max_log_entries: 50
 ### Full Dashboard Example
 
 See [`examples/dashboard.yaml`](examples/dashboard.yaml) for a complete dashboard with all custom cards.
-
-![WrtManager Full Dashboard](https://raw.githubusercontent.com/ohadlevy/wrtmanager-ha-integration/screenshots/pr-150/dashboard-cards-desktop.png)
 
 ## Troubleshooting
 
