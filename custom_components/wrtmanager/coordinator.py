@@ -76,6 +76,35 @@ def _iwinfo_encryption(encryption: Optional[Dict[str, Any]]) -> Optional[str]:
     return encryption.get("description")
 
 
+_BAND_LABELS = {"2g": "2.4GHz", "5g": "5GHz", "6g": "6GHz", "60g": "60GHz"}
+
+
+def _radio_band(radio_data: Dict[str, Any]) -> Optional[str]:
+    """Return a radio's band label (e.g. "5GHz") from its config, or None if unknown.
+
+    Uses config.band (OpenWrt 21.02+ and the iwinfo fallback), then the legacy
+    hwmode option, then the channel number.
+    """
+    config = radio_data.get("config") or {}
+    band = _BAND_LABELS.get(str(config.get("band", "")).lower())
+    if band:
+        return band
+    hwmode = str(config.get("hwmode", "")).lower()
+    if hwmode in ("11a", "11ac", "11ax"):
+        return "5GHz"
+    if hwmode in ("11b", "11g", "11n"):
+        return "2.4GHz"
+    try:
+        channel = int(config.get("channel"))
+    except (TypeError, ValueError):
+        return None
+    if 1 <= channel <= 14:
+        return "2.4GHz"
+    if channel >= 32:
+        return "5GHz"
+    return None
+
+
 class WrtManagerCoordinator(DataUpdateCoordinator):
     """Coordinate data updates from multiple OpenWrt routers."""
 
@@ -602,14 +631,25 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
 
         Only active interfaces appear in iwinfo, so disabled SSIDs are missing
         rather than reported as off, and iwinfo has no hidden flag. The OpenWrt
-        network of each interface is recovered from bridge membership
-        (network.device status) and the logical interfaces (network.interface dump).
+        network of each interface is recovered from network.device status (VLAN
+        membership on VLAN-filtering bridges, otherwise bridge membership) and the
+        logical interfaces (network.interface dump).
         """
         bridge_of: Dict[str, str] = {}
+        vlan_dev_of: Dict[str, str] = {}
         for dev_name, dev in (device_status or {}).items():
             if isinstance(dev, dict):
                 for member in dev.get("bridge-members", []):
                     bridge_of[member] = dev_name
+                # VLAN-filtering bridge (DSA single-bridge setups): an AP port that is
+                # untagged in VLAN N belongs to the network on device "<bridge>.N".
+                # Ports are listed as "name", "name:*" (PVID), "name:t" (tagged).
+                for vlan in dev.get("bridge-vlans", []):
+                    for port in vlan.get("ports", []):
+                        name, _, flags = str(port).partition(":")
+                        if "t" in flags or (name in vlan_dev_of and "*" not in flags):
+                            continue
+                        vlan_dev_of[name] = f"{dev_name}.{vlan.get('id')}"
 
         network_of_device: Dict[str, str] = {}
         for iface in (interface_dump or {}).get("interface", []):
@@ -629,7 +669,9 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
             if frequency:
                 band = "2g" if frequency < 3000 else "5g" if frequency < 5925 else "6g"
 
-            network = network_of_device.get(bridge_of.get(ifname, ifname))
+            network = network_of_device.get(vlan_dev_of.get(ifname, "")) or network_of_device.get(
+                bridge_of.get(ifname, ifname)
+            )
 
             radio = radios.setdefault(
                 radio_name,
@@ -967,6 +1009,7 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
                     # This is a radio (e.g., radio0, radio1)
                     radio_name = interface_name
                     radio_interfaces = interface_data.get("interfaces", {})
+                    radio_band = _radio_band(interface_data)
 
                     _LOGGER.debug(
                         "Found radio %s with interfaces: %s (type: %s)",
@@ -1038,6 +1081,11 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
                             "hidden": config.get("hidden", False),
                             "isolate": config.get("isolate", False),  # client isolation
                             "network": config.get("network"),  # OpenWrt network name
+                            "frequency_bands": (
+                                [radio_band]
+                                if radio_band
+                                else self._get_frequency_bands([radio_name])
+                            ),
                             "full_config": sanitized_config,
                         }
 
@@ -1100,7 +1148,16 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
                             "radio": f"multi_radio_{ssid_name.lower().replace(' ', '_')}",
                             "is_consolidated": True,
                             "radio_count": len(radios),
-                            "frequency_bands": self._get_frequency_bands(radios),
+                            "frequency_bands": list(
+                                dict.fromkeys(
+                                    band
+                                    for ssid in ssid_instances
+                                    for band in (
+                                        ssid.get("frequency_bands")
+                                        or self._get_frequency_bands([ssid["radio"]])
+                                    )
+                                )
+                            ),
                             "hidden": any(s.get("hidden", False) for s in ssid_instances),
                         }
                     )
@@ -1119,7 +1176,11 @@ class WrtManagerCoordinator(DataUpdateCoordinator):
         return consolidated
 
     def _get_frequency_bands(self, radios: List[str]) -> List[str]:
-        """Get frequency bands from radio names."""
+        """Guess frequency bands from radio names (radio0=2.4GHz, radio1=5GHz).
+
+        Only a fallback for radios that report no band, channel or hwmode: the
+        guess is wrong when the phy numbering is swapped.
+        """
         bands = []
         for radio in radios:
             if "0" in radio:

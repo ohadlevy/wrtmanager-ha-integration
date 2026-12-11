@@ -13,7 +13,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from custom_components.wrtmanager.coordinator import WrtManagerCoordinator, _iwinfo_encryption
+from custom_components.wrtmanager.coordinator import (
+    WrtManagerCoordinator,
+    _iwinfo_encryption,
+    _radio_band,
+)
 
 SCENARIO = Path(__file__).parent.parent / "dev" / "scenarios" / "default.json"
 COORD_LOGGER = "custom_components.wrtmanager.coordinator"
@@ -142,6 +146,130 @@ class TestWirelessStatusFromIwinfo:
 
         assert summary(from_iwinfo) == summary(from_status)
         assert from_iwinfo[host][0]["key"] is None
+
+
+class TestSingleBridgeVlanNetwork:
+    """DSA routers with one VLAN-filtering bridge (br-lan.N per network)."""
+
+    DEVICE_STATUS = {
+        "br-lan": {
+            "type": "bridge",
+            "bridge-members": ["lan1", "lan2", "phy0-ap0", "phy0-ap1", "phy1-ap0", "phy1-ap1"],
+            "bridge-attributes": {"vlan_filtering": True},
+            "bridge-vlans": [
+                {"id": 1, "local": True, "ports": ["lan1:*", "lan2:t", "phy0-ap0:*", "phy1-ap0:*"]},
+                {"id": 3, "local": True, "ports": ["lan2:t", "phy0-ap1:*"]},
+                {"id": 10, "local": True, "ports": ["lan2:t", "phy1-ap1:*"]},
+                {"id": 99, "local": True, "ports": ["lan2:t", "phy1-ap0:t"]},
+            ],
+        },
+        "br-lan.1": {"type": "8021q"},
+        "br-lan.3": {"type": "8021q"},
+    }
+    INTERFACE_DUMP = {
+        "interface": [
+            {"interface": "lan", "l3_device": "br-lan.1", "device": "br-lan.1"},
+            {"interface": "iot", "l3_device": "br-lan.3", "device": "br-lan.3"},
+            {"interface": "cameras", "l3_device": "br-lan.10", "device": "br-lan.10"},
+            {"interface": "mgmt", "l3_device": "br-lan.99", "device": "br-lan.99"},
+        ]
+    }
+
+    def test_network_from_bridge_vlan_membership(self):
+        radios = WrtManagerCoordinator._wireless_status_from_iwinfo(
+            {
+                "phy0-ap0": {"phy": "phy0", "ssid": "Home", "mode": "Master"},
+                "phy0-ap1": {"phy": "phy0", "ssid": "IoT", "mode": "Master"},
+                "phy1-ap0": {"phy": "phy1", "ssid": "Home", "mode": "Master"},
+                "phy1-ap1": {"phy": "phy1", "ssid": "Cams", "mode": "Master"},
+            },
+            self.DEVICE_STATUS,
+            self.INTERFACE_DUMP,
+        )
+        networks = {
+            i["ifname"]: i["config"]["network"]
+            for radio in radios.values()
+            for i in radio["interfaces"]
+        }
+        # phy1-ap0 is also tagged in VLAN 99; only its untagged PVID VLAN counts
+        assert networks == {
+            "phy0-ap0": ["lan"],
+            "phy0-ap1": ["iot"],
+            "phy1-ap0": ["lan"],
+            "phy1-ap1": ["cameras"],
+        }
+
+    def test_no_vlan_info_leaves_network_empty(self):
+        device_status = {"br-lan": {"type": "bridge", "bridge-members": ["phy0-ap0"]}}
+        radios = WrtManagerCoordinator._wireless_status_from_iwinfo(
+            {"phy0-ap0": {"phy": "phy0", "ssid": "Home", "mode": "Master"}},
+            device_status,
+            self.INTERFACE_DUMP,
+        )
+        assert radios["radio0"]["interfaces"][0]["config"]["network"] == []
+
+
+class TestFrequencyBands:
+    """Bands come from the radio's real band/frequency, not its name."""
+
+    SWAPPED_PHYS = {
+        "phy0-ap0": {"phy": "phy0", "ssid": "SSID-1", "mode": "Master", "frequency": 5745},
+        "phy1-ap1": {"phy": "phy1", "ssid": "SSID-1", "mode": "Master", "frequency": 2437},
+        "phy1-ap0": {"phy": "phy1", "ssid": "SSID-2", "mode": "Master", "frequency": 2437},
+    }
+
+    @pytest.mark.parametrize(
+        ("config", "expected"),
+        [
+            ({"band": "2g"}, "2.4GHz"),
+            ({"band": "5g", "channel": 1}, "5GHz"),
+            ({"band": "6g"}, "6GHz"),
+            ({"hwmode": "11a"}, "5GHz"),
+            ({"hwmode": "11g"}, "2.4GHz"),
+            ({"channel": 6}, "2.4GHz"),
+            ({"channel": "149"}, "5GHz"),
+            ({"channel": "auto"}, None),
+            ({}, None),
+        ],
+    )
+    def test_radio_band(self, config, expected):
+        assert _radio_band({"config": config}) == expected
+
+    def test_swapped_phy_numbering_from_iwinfo(self):
+        radios = WrtManagerCoordinator._wireless_status_from_iwinfo(self.SWAPPED_PHYS, None, None)
+        ssids = SsidExtractor()._extract_ssid_data({"10.0.0.2": radios})["10.0.0.2"]
+        by_name = {s["ssid_name"]: s for s in ssids}
+
+        assert by_name["SSID-2"]["frequency_bands"] == ["2.4GHz"]
+        assert sorted(by_name["SSID-1"]["frequency_bands"]) == ["2.4GHz", "5GHz"]
+
+    def test_native_status_uses_config_band(self):
+        """network.wireless.status path: radio0 configured as 5 GHz."""
+        status = {
+            "radio0": {
+                "config": {"band": "5g", "channel": 149},
+                "interfaces": [{"ifname": "phy0-ap0", "config": {"ssid": "Five", "mode": "ap"}}],
+            },
+            "radio1": {
+                "config": {"band": "2g", "channel": 6},
+                "interfaces": [{"ifname": "phy1-ap0", "config": {"ssid": "Two", "mode": "ap"}}],
+            },
+        }
+        ssids = SsidExtractor()._extract_ssid_data({"10.0.0.2": status})["10.0.0.2"]
+        assert {s["ssid_name"]: s["frequency_bands"] for s in ssids} == {
+            "Five": ["5GHz"],
+            "Two": ["2.4GHz"],
+        }
+
+    def test_name_guess_only_without_band_data(self):
+        status = {
+            "radio1": {
+                "config": {},
+                "interfaces": [{"ifname": "wlan1", "config": {"ssid": "Old", "mode": "ap"}}],
+            }
+        }
+        ssids = SsidExtractor()._extract_ssid_data({"10.0.0.2": status})["10.0.0.2"]
+        assert ssids[0]["frequency_bands"] == ["5GHz"]
 
 
 @pytest.fixture

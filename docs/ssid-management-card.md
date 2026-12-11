@@ -51,7 +51,7 @@ No configuration needed — the card auto-discovers all global SSID sensors.
 - **Dump AP mode**: Routers in dump/dumb AP mode cannot expose wireless status via ubus. Only routers running as a full OpenWrt router (with ubus accessible) show SSIDs. Check the HA logs for "No wireless SSID data available".
 - **Integration not connected**: Verify the WrtManager integration is configured and routers are reachable.
 - **ubus ACL**: Error `-32002` in HA logs means ubus access is denied. The router's ACL must allow the WrtManager user to call `network.wireless.status`.
-- **OpenWrt 25.12+**: `network.wireless.status` can't be called over HTTP on these versions (the HA log shows `error code 2` once per router), so SSIDs are read from `iwinfo info` instead, with no extra permissions. Two limitations apply: a disabled SSID is missing instead of shown as off, and the hidden flag isn't reported.
+- **OpenWrt 25.12+**: `network.wireless.status` can't be called over HTTP on these versions (the HA log shows `error code 2` once per router), so SSIDs are read from `iwinfo info` instead, with no extra permissions. Two limitations apply: a disabled SSID is missing instead of shown as off, and the hidden flag isn't reported. Bands come from each radio's real frequency. Each SSID's network (lan, guest, iot…) is worked out from `network.device status`. It uses the bridge VLAN table on single-bridge VLAN (DSA) setups, matching the SSID's untagged VLAN N to the interface on `<bridge>.N`. Otherwise it uses bridge membership on per-network bridges. If neither applies, for example when an AP port is only tagged or the VLAN device has a custom name, the network is left empty.
 
 ### Device count shows 0
 
