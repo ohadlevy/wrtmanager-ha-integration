@@ -7,7 +7,8 @@ import pytest
 
 from custom_components.wrtmanager.ubus_client import UbusClient, _redact_login
 
-TOKEN = "f3a9c0d1e2b34c5d6e7f8091a2b3c4d5"
+# Fake ubus session token, made up for this test. Not a real credential.
+TOKEN = "f3a9c0d1e2b34c5d6e7f8091a2b3c4d5"  # gitleaks:allow  # nosec B105
 
 LOGIN_RESPONSE = {
     "jsonrpc": "2.0",
