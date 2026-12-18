@@ -155,6 +155,32 @@ class TestDownloadAndCache:
     @pytest.fixture(autouse=True)
     def _config_dir(self, hass, tmp_path):
         hass.config.config_dir = str(tmp_path)
+        system_file = tmp_path / "usr-share-nmap" / "nmap-mac-prefixes"
+        with patch(
+            "custom_components.wrtmanager.oui_database.SYSTEM_DATABASE_PATH", str(system_file)
+        ):
+            yield system_file
+
+    async def test_uses_nmap_installed_with_home_assistant(self, hass, aioclient_mock, _config_dir):
+        """The HA container ships nmap; its file is used and never downloaded."""
+        _config_dir.parent.mkdir()
+        _config_dir.write_text(_full_file(), encoding="utf-8")
+        database = OuiDatabase(hass)
+        await database.async_setup()
+        await database.async_refresh_if_stale()
+
+        assert database.lookup("24:0A:C4:00:00:01") == "Espressif"
+        assert aioclient_mock.call_count == 0
+
+    async def test_ignores_a_broken_nmap_file(self, hass, aioclient_mock, _config_dir):
+        _config_dir.parent.mkdir()
+        _config_dir.write_text(SAMPLE, encoding="utf-8")
+        aioclient_mock.get(OUI_DATABASE_URL, text=_full_file())
+        database = OuiDatabase(hass)
+        await database.async_setup()
+
+        assert aioclient_mock.call_count == 1
+        assert database.lookup("24:0A:C4:00:00:01") == "Espressif"
 
     async def test_first_setup_downloads_and_saves(self, hass, aioclient_mock):
         aioclient_mock.get(OUI_DATABASE_URL, text=_full_file())

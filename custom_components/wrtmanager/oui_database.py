@@ -1,8 +1,9 @@
 """MAC vendor lookup backed by nmap's copy of the IEEE OUI registry.
 
-The registry is about 1.3 MB, so it isn't shipped with the integration. It is
-downloaded once into Home Assistant's storage folder, loaded into memory at
-startup, and refreshed when it is more than a month old.
+The Home Assistant container image ships nmap (for its nmap tracker), so the
+file is usually already on disk and updated with every HA release. Installs
+without it (e.g. a plain Python venv) download it once into Home Assistant's
+storage folder and refresh it when it is more than a month old.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ _LOGGER = logging.getLogger(__name__)
 
 OUI_DATABASE_URL = "https://raw.githubusercontent.com/nmap/nmap/master/nmap-mac-prefixes"
 OUI_DATABASE_FILE = "wrtmanager.mac_prefixes"
+SYSTEM_DATABASE_PATH = "/usr/share/nmap/nmap-mac-prefixes"
 DATA_OUI_DATABASE = "wrtmanager_oui_database"
 
 # How old the file may get before it is downloaded again, and how often to check
@@ -86,6 +88,7 @@ class OuiDatabase:
         self._prefixes: Dict[str, str] = {}
         self._lock = asyncio.Lock()
         self._setup_done = False
+        self._uses_system_file = False
 
     @property
     def loaded(self) -> bool:
@@ -104,12 +107,20 @@ class OuiDatabase:
         return None
 
     async def async_setup(self) -> None:
-        """Load the saved copy, downloading it first if there is none yet."""
+        """Load nmap's own copy or our saved one, downloading only if neither exists."""
         async with self._lock:
             if self._setup_done:
                 return
             self._setup_done = True
-            prefixes = await self._hass.async_add_executor_job(self._read_file)
+            prefixes = await self._hass.async_add_executor_job(
+                self._read_file, SYSTEM_DATABASE_PATH
+            )
+            if len(prefixes) >= MIN_ENTRIES:
+                self._uses_system_file = True
+                self._prefixes = prefixes
+                _LOGGER.debug("Loaded %d MAC vendor prefixes from nmap", len(prefixes))
+                return
+            prefixes = await self._hass.async_add_executor_job(self._read_file, self._path)
             if prefixes:
                 self._prefixes = prefixes
                 _LOGGER.debug("Loaded %d MAC vendor prefixes", len(prefixes))
@@ -119,6 +130,8 @@ class OuiDatabase:
 
     async def async_refresh_if_stale(self, _now=None) -> None:
         """Download a fresh copy if the saved one is missing or old."""
+        if self._uses_system_file:
+            return  # updated with Home Assistant itself
         age = await self._hass.async_add_executor_job(self._file_age)
         if age is None or age > MAX_AGE.total_seconds():
             await self.async_refresh()
@@ -153,9 +166,10 @@ class OuiDatabase:
             _LOGGER.debug("Updated MAC vendor database: %d prefixes", len(prefixes))
             return True
 
-    def _read_file(self) -> Dict[str, str]:
+    @staticmethod
+    def _read_file(path: str) -> Dict[str, str]:
         try:
-            with open(self._path, encoding="utf-8") as file:
+            with open(path, encoding="utf-8") as file:
                 return parse_mac_prefixes(file.read())
         except OSError:
             return {}
