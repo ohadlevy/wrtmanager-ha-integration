@@ -150,7 +150,7 @@ async def test_setup_entry_registers_update_listener(
 
     # Verify update listener was added
     config_entry_default_scan_interval.add_update_listener.assert_called_once()
-    config_entry_default_scan_interval.async_on_unload.assert_called_once_with(mock_update_listener)
+    config_entry_default_scan_interval.async_on_unload.assert_any_call(mock_update_listener)
 
 
 def test_scan_interval_boundary_values():

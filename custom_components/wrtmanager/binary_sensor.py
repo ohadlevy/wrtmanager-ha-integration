@@ -32,10 +32,12 @@ from .const import (
     ATTR_ROUTER,
     ATTR_SIGNAL_DBM,
     ATTR_VENDOR,
+    DEVICE_TYPE_UNKNOWN,
     DOMAIN,
     classify_signal_quality,
 )
 from .coordinator import WrtManagerCoordinator
+from .oui_database import is_locally_administered
 from .registry_helpers import get_device, via_device_kwargs
 
 _LOGGER = logging.getLogger(__name__)
@@ -716,6 +718,12 @@ class WrtAreaSSIDBinarySensor(CoordinatorEntity, BinarySensorEntity):
         return None
 
 
+def _device_model(device_data: Dict[str, Any]) -> str | None:
+    """Device type to show as the model; None rather than "Unknown Device"."""
+    device_type = device_data.get(ATTR_DEVICE_TYPE)
+    return None if device_type == DEVICE_TYPE_UNKNOWN else device_type
+
+
 class WrtDevicePresenceSensor(CoordinatorEntity, BinarySensorEntity):
     """Binary sensor for device presence on network."""
 
@@ -742,6 +750,43 @@ class WrtDevicePresenceSensor(CoordinatorEntity, BinarySensorEntity):
         self._attr_unique_id = f"{DOMAIN}_{mac.lower().replace(':', '_')}_presence"
         self._attr_name = f"{device_name} Presence"
         self._attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+
+    async def async_added_to_hass(self) -> None:
+        """Register for updates and correct a vendor guessed by older versions."""
+        await super().async_added_to_hass()
+        self._correct_device_vendor()
+
+    def _correct_device_vendor(self) -> None:
+        """Fix manufacturer, model and name of a device we created with a wrong vendor.
+
+        Earlier versions guessed vendors from a small, partly wrong table. Only
+        devices that belong to this entry alone are touched, so a device shared
+        with another integration keeps its details, and a name the user set wins.
+        """
+        device_data = self._get_device_data()
+        vendor = device_data.get(ATTR_VENDOR) if device_data else None
+        device = self._get_existing_device()
+        if not vendor or device is None or device.manufacturer == vendor:
+            return
+        # HA 2026.x devices have one config entry; older ones may have several
+        owner = getattr(device, "config_entry_id", None)
+        if owner is None:
+            owners = device.config_entries
+        else:
+            owners = {owner}
+        if owners != {self._config_entry.entry_id}:
+            return
+
+        changes: Dict[str, Any] = {
+            "manufacturer": vendor,
+            "model": _device_model(device_data),
+        }
+        if device.name_by_user is None:
+            changes["name"] = self._get_device_name(device_data)
+        _LOGGER.debug(
+            "Correcting vendor of %s from %s to %s", self._mac, device.manufacturer, vendor
+        )
+        dr.async_get(self.hass).async_update_device(device.id, **changes)
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -843,7 +888,7 @@ class WrtDevicePresenceSensor(CoordinatorEntity, BinarySensorEntity):
                 device_data.get(ATTR_VENDOR) if device_data else "Unknown"
             )
             device_info_dict["model"] = (
-                device_data.get(ATTR_DEVICE_TYPE) if device_data else "Network Device"
+                _device_model(device_data) if device_data else "Network Device"
             )
             # Set suggested_area based on router's area if available
             suggested_area = self._get_suggested_area(router_host)
@@ -939,31 +984,10 @@ class WrtDevicePresenceSensor(CoordinatorEntity, BinarySensorEntity):
         if vendor and vendor != "Unknown":
             return f"{vendor} Device"
 
-        # Try to identify by MAC OUI (first 3 octets)
-        mac_prefix = self._mac[:8].upper()  # AA:BB:CC format
-
-        # Common MAC OUI mappings
-        oui_vendors = {
-            "00:1B:44": "Apple",
-            "00:25:00": "Apple",
-            "28:F0:76": "Apple",
-            "A4:5E:60": "Apple",
-            "B8:8D:12": "Apple",
-            "CC:08:8D": "Apple",
-            "10:FE:ED": "Ubiquiti",
-            "F0:9F:C2": "Ubiquiti",
-            "78:8A:20": "Ubiquiti",
-            "C8:47:8C": "Shelly",
-            "CC:8C:BF": "Gree",
-            "AE:72:AD": "Random MAC",  # Locally administered
-        }
-
-        vendor_guess = oui_vendors.get(mac_prefix)
-        if vendor_guess:
-            if vendor_guess == "Random MAC":
-                return f"Private Device {self._mac[-5:].replace(':', '')}"
-            else:
-                return f"{vendor_guess} Device {self._mac[-5:].replace(':', '')}"
+        # Phones and laptops on Wi-Fi often use a randomized MAC, which has
+        # no manufacturer; vendors of real MACs come from the coordinator
+        if is_locally_administered(self._mac):
+            return f"Private Device {self._mac[-5:].replace(':', '')}"
 
         # Final fallback with shorter MAC suffix
         return f"Unknown Device {self._mac[-5:].replace(':', '')}"

@@ -12,10 +12,12 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, Platform
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers.event import async_track_time_interval
 
 from .binary_sensor import release_ssid_entities
 from .const import CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL, DOMAIN
 from .coordinator import WrtManagerCoordinator
+from .oui_database import CHECK_INTERVAL, async_get_oui_database
 
 _INTEGRATION_DIR = Path(__file__).parent
 _MANIFEST = json.loads((_INTEGRATION_DIR / "manifest.json").read_text())
@@ -50,6 +52,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         name=f"{DOMAIN}_{entry.entry_id}",
         update_interval=scan_interval,
         config_entry=entry,
+    )
+
+    # Load MAC vendors before the first poll, so new devices are named right
+    oui_database = async_get_oui_database(hass)
+    await oui_database.async_setup()
+    coordinator.device_manager.oui_database = oui_database
+    entry.async_on_unload(
+        async_track_time_interval(hass, oui_database.async_refresh_if_stale, CHECK_INTERVAL)
     )
 
     # Fetch initial data so we have data when entities subscribe
