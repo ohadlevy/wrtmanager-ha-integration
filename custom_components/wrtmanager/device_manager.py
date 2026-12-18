@@ -3,11 +3,7 @@
 from __future__ import annotations
 
 import logging
-import os
 from typing import Dict, Optional
-
-import aiofiles
-import aiohttp
 
 from .const import (
     DEVICE_TYPE_BRIDGE,
@@ -255,33 +251,3 @@ class DeviceManager:
             return f"{vendor} Bridge-{mac_suffix}"
         else:
             return f"{vendor} Device-{mac_suffix}"
-
-    async def download_oui_database(self, target_dir: str) -> bool:
-        """Download the latest OUI database from nmap repository."""
-        try:
-            url = "https://raw.githubusercontent.com/nmap/nmap/master/nmap-mac-prefixes"
-            target_path = os.path.join(target_dir, "nmap-mac-prefixes")
-
-            _LOGGER.info("Downloading OUI database from %s", url)
-
-            async with aiohttp.ClientSession() as session:
-                async with session.get(url, timeout=30) as response:
-                    if response.status == 200:
-                        content = await response.text()
-                        async with aiofiles.open(target_path, "w", encoding="utf-8") as file:
-                            await file.write(content)
-
-                        self._oui_database_path = target_path
-                        _LOGGER.info(
-                            "Downloaded OUI database (%d bytes) to %s",
-                            len(content),
-                            target_path,
-                        )
-                        return True
-                    else:
-                        _LOGGER.error("Failed to download OUI database: HTTP %d", response.status)
-                        return False
-
-        except Exception as ex:
-            _LOGGER.error("Error downloading OUI database: %s", ex)
-            return False

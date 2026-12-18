@@ -17,6 +17,11 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.selector import (
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
 
 from .const import (
     CONF_ROUTER_DESCRIPTION,
@@ -48,12 +53,15 @@ from .ubus_client import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# Masks the router password while it is typed.
+PASSWORD_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
+
 STEP_USER_DATA_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_HOST): str,
         vol.Required(CONF_NAME): str,
         vol.Optional(CONF_USERNAME, default=DEFAULT_USERNAME): str,
-        vol.Required(CONF_PASSWORD): str,
+        vol.Required(CONF_PASSWORD): PASSWORD_SELECTOR,
         vol.Optional(CONF_ROUTER_DESCRIPTION, default=""): str,
     }
 )
@@ -352,7 +360,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     vol.Required(CONF_HOST): str,
                     vol.Required(CONF_NAME): str,
                     vol.Optional(CONF_USERNAME, default=DEFAULT_USERNAME): str,
-                    vol.Required(CONF_PASSWORD): str,
+                    vol.Required(CONF_PASSWORD): PASSWORD_SELECTOR,
                     vol.Optional(CONF_ROUTER_DESCRIPTION, default=""): str,
                 }
             ),
@@ -688,7 +696,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                     vol.Required(CONF_HOST, default=defaults[CONF_HOST]): str,
                     vol.Required(CONF_NAME, default=defaults[CONF_NAME]): str,
                     vol.Required(CONF_USERNAME, default=defaults[CONF_USERNAME]): str,
-                    vol.Optional(CONF_PASSWORD): str,
+                    vol.Optional(CONF_PASSWORD): PASSWORD_SELECTOR,
                     vol.Optional(
                         CONF_ROUTER_DESCRIPTION,
                         default=defaults.get(CONF_ROUTER_DESCRIPTION, ""),
@@ -766,7 +774,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                     vol.Required(CONF_HOST): str,
                     vol.Required(CONF_NAME): str,
                     vol.Optional(CONF_USERNAME, default=DEFAULT_USERNAME): str,
-                    vol.Required(CONF_PASSWORD): str,
+                    vol.Required(CONF_PASSWORD): PASSWORD_SELECTOR,
                     vol.Optional(CONF_ROUTER_DESCRIPTION, default=""): str,
                 }
             ),

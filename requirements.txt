@@ -3,4 +3,3 @@
 # dependency security scan (safety).
 aiohttp>=3.8.0
 voluptuous>=0.16.0
-aiofiles>=0.8.0
