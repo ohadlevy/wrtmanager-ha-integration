@@ -27,35 +27,6 @@ _LOGGER = logging.getLogger(__name__)
 class DeviceManager:
     """Manage device identification and tracking."""
 
-    # Vendors of a few common prefixes, used until the full registry is loaded
-    # (first start without internet). Names match the IEEE registry.
-    FALLBACK_VENDORS = {
-        "A4:CF:12": "Espressif",
-        "2C:F4:32": "Espressif",
-        "EC:FA:BC": "Espressif",
-        "68:C6:3A": "Espressif",
-        "98:F4:AB": "Espressif",
-        "3C:61:05": "Espressif",
-        "54:32:04": "Espressif",
-        "E8:DB:84": "Espressif",
-        "DC:4F:22": "Espressif",
-        "30:AE:A4": "Espressif",
-        "24:0A:C4": "Espressif",
-        "7C:9E:BD": "Espressif",
-        "C8:47:8C": "Beken",
-        "A0:92:08": "Tuya Smart",
-        "CC:8C:BF": "Tuya Smart",
-        "1C:90:FF": "Tuya Smart",
-        "4C:FC:AA": "Tesla",
-        "94:9F:3E": "Sonos",
-        "00:0E:58": "Sonos",
-        "5C:AA:FD": "Sonos",
-        "B8:E9:37": "Sonos",
-        "B8:27:EB": "Raspberry Pi Foundation",
-        "DC:A6:32": "Raspberry Pi Trading",
-        "E4:5F:01": "Raspberry Pi Trading",
-    }
-
     # Vendor keywords -> device type, checked in order; the first match wins.
     # Matched as whole words, so "hp" doesn't match "Shenzhen Phicomm".
     _TYPE_KEYWORDS = (
@@ -159,12 +130,10 @@ class DeviceManager:
         }
 
     def _lookup_vendor(self, mac: str) -> Optional[str]:
-        """Look up the registered vendor, falling back to the built-in table."""
-        if self.oui_database is not None:
-            vendor = self.oui_database.lookup(mac)
-            if vendor:
-                return vendor
-        return self.FALLBACK_VENDORS.get(mac[:8].upper())
+        """Look up the registered vendor; None until the registry is loaded."""
+        if self.oui_database is None:
+            return None
+        return self.oui_database.lookup(mac)
 
     def _infer_device_type_from_vendor(self, vendor: str) -> str:
         """Infer device type based on vendor name patterns."""

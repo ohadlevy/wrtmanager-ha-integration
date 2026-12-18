@@ -121,13 +121,10 @@ class TestIdentifyDevice:
     def test_unknown_mac(self):
         assert DeviceManager(_database()).identify_device("00:00:5E:00:00:01") is None
 
-    def test_fallback_table_without_registry(self):
-        manager = DeviceManager()
-        # Espressif chips are in many brands; they are not all Shelly
-        assert manager.identify_device("A4:CF:12:00:00:01")["vendor"] == "Espressif"
-        assert manager.identify_device("C8:47:8C:00:00:01")["vendor"] == "Beken"
-        assert manager.identify_device("CC:8C:BF:00:00:01")["vendor"] == "Tuya Smart"
-        assert manager.identify_device("00:1B:44:00:00:01") is None
+    def test_no_vendor_until_registry_is_loaded(self):
+        # No built-in guesses: without the registry nothing is identified
+        assert DeviceManager().identify_device("A4:CF:12:00:00:01") is None
+        assert DeviceManager(_database(text="")).identify_device("24:0A:C4:00:00:01") is None
 
     @pytest.mark.parametrize(
         "vendor,device_type",
