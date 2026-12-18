@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Dict, Optional
 
 from .const import (
@@ -18,6 +19,7 @@ from .const import (
     DEVICE_TYPE_UNKNOWN,
     DEVICE_TYPE_VEHICLE,
 )
+from .oui_database import OuiDatabase, is_locally_administered
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -25,101 +27,19 @@ _LOGGER = logging.getLogger(__name__)
 class DeviceManager:
     """Manage device identification and tracking."""
 
-    # Custom device type database for specific device type classification
-    DEVICE_TYPE_DATABASE = {
-        # IoT Switches (Shelly)
-        "A4:CF:12": {"vendor": "Shelly", "device_type": DEVICE_TYPE_IOT_SWITCH},
-        "2C:F4:32": {"vendor": "Shelly", "device_type": DEVICE_TYPE_IOT_SWITCH},
-        "EC:FA:BC": {"vendor": "Shelly", "device_type": DEVICE_TYPE_IOT_SWITCH},
-        "C8:47:8C": {"vendor": "Shelly", "device_type": DEVICE_TYPE_IOT_SWITCH},
-        "68:C6:3A": {"vendor": "Shelly", "device_type": DEVICE_TYPE_IOT_SWITCH},
-        "98:F4:AB": {"vendor": "Shelly", "device_type": DEVICE_TYPE_IOT_SWITCH},
-        "3C:61:05": {"vendor": "Shelly", "device_type": DEVICE_TYPE_IOT_SWITCH},
-        "54:32:04": {"vendor": "Shelly", "device_type": DEVICE_TYPE_IOT_SWITCH},
-        "E8:DB:84": {"vendor": "Shelly", "device_type": DEVICE_TYPE_IOT_SWITCH},
-        "DC:4F:22": {"vendor": "Shelly", "device_type": DEVICE_TYPE_IOT_SWITCH},
-        # Air Conditioners (Gree)
-        "A0:92:08": {"vendor": "Gree", "device_type": DEVICE_TYPE_HOME_APPLIANCE},
-        "CC:8C:BF": {"vendor": "Gree", "device_type": DEVICE_TYPE_HOME_APPLIANCE},
-        "1C:90:FF": {"vendor": "Gree", "device_type": DEVICE_TYPE_HOME_APPLIANCE},
-        # Robot Vacuums
-        "28:B7:7C": {"vendor": "Dreame", "device_type": DEVICE_TYPE_ROBOT_VACUUM},
-        # Vehicles
-        "4C:FC:AA": {"vendor": "Tesla", "device_type": DEVICE_TYPE_VEHICLE},
-        # Smart Speakers (Sonos)
-        "94:9F:3E": {"vendor": "Sonos", "device_type": DEVICE_TYPE_SMART_SPEAKER},
-        "00:0E:58": {"vendor": "Sonos", "device_type": DEVICE_TYPE_SMART_SPEAKER},
-        "5C:AA:FD": {"vendor": "Sonos", "device_type": DEVICE_TYPE_SMART_SPEAKER},
-        "B8:E9:37": {"vendor": "Sonos", "device_type": DEVICE_TYPE_SMART_SPEAKER},
-        # Single Board Computers (Raspberry Pi)
-        "B8:27:EB": {"vendor": "Raspberry Pi", "device_type": DEVICE_TYPE_COMPUTER},
-        "DC:A6:32": {"vendor": "Raspberry Pi", "device_type": DEVICE_TYPE_COMPUTER},
-        "E4:5F:01": {"vendor": "Raspberry Pi", "device_type": DEVICE_TYPE_COMPUTER},
-        # ESP devices (IoT/DIY)
-        "30:AE:A4": {"vendor": "Espressif", "device_type": DEVICE_TYPE_IOT_SWITCH},
-        "24:0A:C4": {"vendor": "Espressif", "device_type": DEVICE_TYPE_IOT_SWITCH},
-        "7C:9E:BD": {"vendor": "Espressif", "device_type": DEVICE_TYPE_IOT_SWITCH},
-    }
-
-    def __init__(self) -> None:
-        """Initialize device manager."""
-        self._oui_cache: Dict[str, str] = {}
-        self._oui_database_path: Optional[str] = None
-
-    def identify_device(self, mac: str) -> Optional[Dict[str, str]]:
-        """Identify device by MAC address."""
-        if not mac:
-            return None
-
-        oui = mac[:8].upper()  # First 3 bytes: "A4:CF:12"
-
-        # Try custom database first
-        if oui in self.DEVICE_TYPE_DATABASE:
-            device_info = self.DEVICE_TYPE_DATABASE[oui].copy()
-            device_info["device_name"] = self._generate_device_name(
-                device_info["vendor"], device_info["device_type"], mac
-            )
-            return device_info
-
-        # Fall back to public OUI lookup
-        vendor = self._lookup_oui_vendor(oui)
-        if vendor:
-            device_type = self._infer_device_type_from_vendor(vendor)
-            return {
-                "vendor": vendor,
-                "device_type": device_type,
-                "device_name": self._generate_device_name(vendor, device_type, mac),
-            }
-
-        return None
-
-    def _lookup_oui_vendor(self, oui: str) -> Optional[str]:
-        """Look up vendor name from OUI database."""
-        # Check cache first
-        if oui in self._oui_cache:
-            return self._oui_cache[oui]
-
-        vendor = self._lookup_oui_from_file(oui)
-        if vendor:
-            self._oui_cache[oui] = vendor
-            return vendor
-
-        return None
-
-    def _lookup_oui_from_file(self, oui: str) -> Optional[str]:
-        """Look up OUI from local database file (disabled to prevent blocking I/O)."""
-        # TODO: Implement async file reading or pre-load OUI database during startup
-        # Disabled to prevent blocking the event loop - return None immediately
-        return None
-
-    def _infer_device_type_from_vendor(self, vendor: str) -> str:
-        """Infer device type based on vendor name patterns."""
-        vendor_lower = vendor.lower()
-
-        # Mobile devices
-        if any(
-            keyword in vendor_lower
-            for keyword in [
+    # Vendor keywords -> device type, checked in order; the first match wins.
+    # Matched as whole words, so "hp" doesn't match "Shenzhen Phicomm".
+    _TYPE_KEYWORDS = (
+        (DEVICE_TYPE_ROBOT_VACUUM, ("dreame", "roborock", "irobot", "ecovacs")),
+        (
+            DEVICE_TYPE_IOT_SWITCH,
+            ("shelly", "allterco", "sonoff", "itead", "tasmota", "espressif", "tuya", "beken"),
+        ),
+        (DEVICE_TYPE_VEHICLE, ("tesla", "bmw", "audi", "mercedes", "ford", "toyota")),
+        (DEVICE_TYPE_SMART_SPEAKER, ("sonos", "bose", "jbl", "harman")),
+        (
+            DEVICE_TYPE_MOBILE,
+            (
                 "apple",
                 "samsung",
                 "huawei",
@@ -129,57 +49,45 @@ class DeviceManager:
                 "vivo",
                 "google",
                 "motorola",
-                "lg electronics",
-            ]
-        ):
-            return DEVICE_TYPE_MOBILE
-
-        # IoT and smart home
-        if any(
-            keyword in vendor_lower for keyword in ["shelly", "sonoff", "tasmota", "esp", "tuya"]
-        ):
-            return DEVICE_TYPE_IOT_SWITCH
-
-        # Vehicles
-        if any(
-            keyword in vendor_lower
-            for keyword in ["tesla", "bmw", "audi", "mercedes", "ford", "toyota"]
-        ):
-            return DEVICE_TYPE_VEHICLE
-
-        # Printers
-        if any(
-            keyword in vendor_lower for keyword in ["brother", "canon", "hp", "epson", "lexmark"]
-        ):
-            return DEVICE_TYPE_PRINTER
-
-        # Computers
-        if any(
-            keyword in vendor_lower
-            for keyword in [
-                "raspberry",
+                "lg electronics (mobile communications)",
+            ),
+        ),
+        # HP is left out: it makes laptops as well as printers
+        (DEVICE_TYPE_PRINTER, ("brother", "canon", "epson", "lexmark")),
+        (
+            DEVICE_TYPE_COMPUTER,
+            (
+                "raspberry pi",
                 "intel",
                 "amd",
                 "nvidia",
                 "dell",
-                "hp inc",
                 "lenovo",
-                "asus",
-                "msi",
+                "asustek",
+                "micro-star",
                 "microsoft",
-            ]
-        ):
-            return DEVICE_TYPE_COMPUTER
-
-        # Smart speakers
-        if any(keyword in vendor_lower for keyword in ["sonos", "bose", "jbl", "harman"]):
-            return DEVICE_TYPE_SMART_SPEAKER
-
-        # Home appliances
-        if any(
-            keyword in vendor_lower
-            for keyword in [
+            ),
+        ),
+        (
+            DEVICE_TYPE_NETWORK_EQUIPMENT,
+            (
+                "tp-link",
+                "netgear",
+                "linksys",
+                "cisco",
+                "ubiquiti",
+                "mikrotik",
+                "routerboard.com",
+                "d-link",
+                "zyxel",
+                "gl technologies",
+            ),
+        ),
+        (
+            DEVICE_TYPE_HOME_APPLIANCE,
+            (
                 "lg",
+                "lg electronics",
                 "sony",
                 "panasonic",
                 "philips",
@@ -188,41 +96,51 @@ class DeviceManager:
                 "mitsubishi",
                 "daikin",
                 "carrier",
-            ]
-        ):
-            return DEVICE_TYPE_HOME_APPLIANCE
+            ),
+        ),
+        (DEVICE_TYPE_BRIDGE, ("bridge", "hub", "switch")),
+    )
+    _TYPE_PATTERNS = tuple(
+        (
+            device_type,
+            re.compile(r"(?<![\w-])(?:" + "|".join(re.escape(k) for k in keywords) + r")(?![\w-])"),
+        )
+        for device_type, keywords in _TYPE_KEYWORDS
+    )
 
-        # Network bridges (specific bridge devices)
-        if any(
-            keyword in vendor_lower
-            for keyword in [
-                "bridge",
-                "hub",
-                "switch",
-            ]
-        ):
-            return DEVICE_TYPE_BRIDGE
+    def __init__(self, oui_database: Optional[OuiDatabase] = None) -> None:
+        """Initialize device manager."""
+        self.oui_database = oui_database
 
-        # Network equipment
-        if any(
-            keyword in vendor_lower
-            for keyword in [
-                "tp-link",
-                "netgear",
-                "linksys",
-                "cisco",
-                "ubiquiti",
-                "mikrotik",
-                "d-link",
-                "asus",
-            ]
-        ):
-            return DEVICE_TYPE_NETWORK_EQUIPMENT
+    def identify_device(self, mac: str) -> Optional[Dict[str, str]]:
+        """Identify device by MAC address."""
+        if not mac or is_locally_administered(mac):
+            # Randomized (private) MACs belong to no manufacturer
+            return None
 
-        # Robot vacuums
-        if any(keyword in vendor_lower for keyword in ["dreame", "roborock", "irobot", "xiaomi"]):
-            return DEVICE_TYPE_ROBOT_VACUUM
+        vendor = self._lookup_vendor(mac)
+        if not vendor:
+            return None
 
+        device_type = self._infer_device_type_from_vendor(vendor)
+        return {
+            "vendor": vendor,
+            "device_type": device_type,
+            "device_name": self._generate_device_name(vendor, device_type, mac),
+        }
+
+    def _lookup_vendor(self, mac: str) -> Optional[str]:
+        """Look up the registered vendor; None until the registry is loaded."""
+        if self.oui_database is None:
+            return None
+        return self.oui_database.lookup(mac)
+
+    def _infer_device_type_from_vendor(self, vendor: str) -> str:
+        """Infer device type based on vendor name patterns."""
+        vendor_lower = vendor.lower()
+        for device_type, pattern in self._TYPE_PATTERNS:
+            if pattern.search(vendor_lower):
+                return device_type
         return DEVICE_TYPE_UNKNOWN
 
     def _generate_device_name(self, vendor: str, device_type: str, mac: str) -> str:
