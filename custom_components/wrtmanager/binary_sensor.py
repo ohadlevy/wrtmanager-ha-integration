@@ -727,6 +727,13 @@ def _device_model(device_data: Dict[str, Any]) -> str | None:
 class WrtDevicePresenceSensor(CoordinatorEntity, BinarySensorEntity):
     """Binary sensor for device presence on network."""
 
+    # Moves on nearly every poll; signal_quality is still recorded
+    _unrecorded_attributes = frozenset(
+        {
+            "signal_dbm",
+        }
+    )
+
     def __init__(
         self,
         coordinator: WrtManagerCoordinator,
@@ -1026,6 +1033,18 @@ class WrtDevicePresenceSensor(CoordinatorEntity, BinarySensorEntity):
 
 class WrtInterfaceStatusSensor(CoordinatorEntity, BinarySensorEntity):
     """Binary sensor for network interface status."""
+
+    # Running counters
+    _unrecorded_attributes = frozenset(
+        {
+            "rx_bytes_mb",
+            "tx_bytes_mb",
+            "rx_packets",
+            "tx_packets",
+            "rx_errors",
+            "tx_errors",
+        }
+    )
 
     def __init__(
         self,

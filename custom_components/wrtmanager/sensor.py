@@ -185,7 +185,11 @@ def _remove_temperature_sensors(hass: HomeAssistant, config_entry: ConfigEntry) 
 
 
 class WrtManagerSensorBase(CoordinatorEntity[WrtManagerCoordinator], SensorEntity):
-    """Base class for WrtManager sensor entities."""
+    """Base class for WrtManager sensor entities.
+
+    Attributes that change on nearly every poll belong in _unrecorded_attributes:
+    the recorder stores a full copy of an entity's attributes whenever one changes.
+    """
 
     def __init__(
         self,
@@ -340,6 +344,17 @@ class WrtManagerSensorBase(CoordinatorEntity[WrtManagerCoordinator], SensorEntit
 class WrtManagerUptimeSensor(WrtManagerSensorBase):
     """Sensor for router uptime in seconds."""
 
+    # The state in other units: a new value every poll
+    _unrecorded_attributes = frozenset(
+        {
+            "days",
+            "hours",
+            "minutes",
+            "seconds",
+            "uptime_formatted",
+        }
+    )
+
     def __init__(self, coordinator: WrtManagerCoordinator, router_host: str, router_name: str):
         """Initialize the uptime sensor."""
         super().__init__(coordinator, router_host, router_name, "uptime", "Uptime")
@@ -377,6 +392,17 @@ class WrtManagerUptimeSensor(WrtManagerSensorBase):
 
 class WrtManagerMemoryUsageSensor(WrtManagerSensorBase):
     """Sensor for memory usage percentage."""
+
+    # Everything but total_mb moves on every poll
+    _unrecorded_attributes = frozenset(
+        {
+            "free_mb",
+            "used_mb",
+            "available_mb",
+            "buffers_mb",
+            "cached_mb",
+        }
+    )
 
     def __init__(self, coordinator: WrtManagerCoordinator, router_host: str, router_name: str):
         """Initialize the memory usage sensor."""
@@ -542,6 +568,15 @@ class WrtManagerDeviceCountSensor(WrtManagerSensorBase):
 class WrtManagerInterfaceDeviceCountSensor(WrtManagerSensorBase):
     """Sensor for device count per wireless interface (SSID)."""
 
+    # Signal readings move on every poll
+    _unrecorded_attributes = frozenset(
+        {
+            "avg_signal_dbm",
+            "min_signal_dbm",
+            "max_signal_dbm",
+        }
+    )
+
     def __init__(
         self,
         coordinator: WrtManagerCoordinator,
@@ -653,6 +688,15 @@ class WrtManagerInterfaceDeviceCountSensor(WrtManagerSensorBase):
 class WrtManagerInterfaceDownloadSensor(WrtManagerSensorBase):
     """Sensor for interface download traffic."""
 
+    # Running counters
+    _unrecorded_attributes = frozenset(
+        {
+            "rx_packets",
+            "rx_errors",
+            "rx_bytes",
+        }
+    )
+
     def __init__(
         self,
         coordinator: WrtManagerCoordinator,
@@ -708,6 +752,15 @@ class WrtManagerInterfaceDownloadSensor(WrtManagerSensorBase):
 class WrtManagerInterfaceUploadSensor(WrtManagerSensorBase):
     """Sensor for interface upload traffic."""
 
+    # Running counters
+    _unrecorded_attributes = frozenset(
+        {
+            "tx_packets",
+            "tx_errors",
+            "tx_bytes",
+        }
+    )
+
     def __init__(
         self,
         coordinator: WrtManagerCoordinator,
@@ -762,6 +815,15 @@ class WrtManagerInterfaceUploadSensor(WrtManagerSensorBase):
 
 class WrtManagerSignalStrengthSensor(WrtManagerSensorBase):
     """Sensor for average signal strength per wireless interface."""
+
+    # Signal readings move on every poll
+    _unrecorded_attributes = frozenset(
+        {
+            "min_signal_dbm",
+            "max_signal_dbm",
+            "signal_range_dbm",
+        }
+    )
 
     def __init__(
         self,
@@ -822,6 +884,21 @@ class WrtManagerSignalStrengthSensor(WrtManagerSensorBase):
 
 class WrtManagerSignalQualitySensor(WrtManagerSensorBase):
     """Sensor for signal quality rating per wireless interface."""
+
+    # Signal readings, and the breakdown that follows them
+    _unrecorded_attributes = frozenset(
+        {
+            "avg_signal_dbm",
+            "excellent_devices",
+            "good_devices",
+            "fair_devices",
+            "poor_devices",
+            "excellent_percent",
+            "good_percent",
+            "fair_percent",
+            "poor_percent",
+        }
+    )
 
     def __init__(
         self,
@@ -898,6 +975,26 @@ class WrtManagerSignalQualitySensor(WrtManagerSensorBase):
 
 class WrtManagerRouterTrafficCardSensor(WrtManagerSensorBase):
     """Sensor that aggregates traffic data from all router interfaces for a traffic card view."""
+
+    # Running counters
+    _unrecorded_attributes = frozenset(
+        {
+            "total_download_mb",
+            "total_upload_mb",
+            "wan_download_mb",
+            "wan_upload_mb",
+            "wan_total_mb",
+            "wifi_download_mb",
+            "wifi_upload_mb",
+            "wifi_total_mb",
+            "ethernet_download_mb",
+            "ethernet_upload_mb",
+            "ethernet_total_mb",
+            "other_download_mb",
+            "other_upload_mb",
+            "other_total_mb",
+        }
+    )
 
     def __init__(
         self,
@@ -1080,6 +1177,13 @@ class WrtManagerRouterTrafficCardSensor(WrtManagerSensorBase):
 
 class WrtManagerInterfaceHealthCardSensor(WrtManagerSensorBase):
     """Aggregated interface health data for the Interface Health card."""
+
+    # Holds traffic and error counters for every interface
+    _unrecorded_attributes = frozenset(
+        {
+            "interfaces",
+        }
+    )
 
     def __init__(
         self,
