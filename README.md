@@ -161,6 +161,9 @@ Automatically identifies and categorizes:
   - Connected devices: `total_devices`, `wifi_devices`, `ethernet_devices`
   - Router information: `router_name`, `router_host`
 
+#### What Home Assistant Records
+Attributes that change on nearly every poll are shown live but not stored in the recorder database, which keeps it small. These are traffic, packet and error counters, signal readings in dBm, memory details, the uptime breakdown, and the `interfaces` list of Interface Health. Sensor states keep their full history and long-term statistics. For the history of one client's signal, make a template sensor from its `signal_dbm` attribute.
+
 ### Buttons
 - **Disconnect**: `button.{device_name}_disconnect_from_{router_name}` — Disconnect a WiFi client from a specific AP
 
