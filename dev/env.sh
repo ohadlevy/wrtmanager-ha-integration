@@ -198,9 +198,13 @@ cmd_venv() {
     repo="$(cd "$DEV_DIR/.." && pwd)"
     if command -v uv >/dev/null 2>&1; then
         uv venv --allow-existing -p 3.14 "$repo/.venv"
+        # An older .venv still has the package pytest-homeassistant replaced;
+        # their pytest plugins clash when both are installed.
+        uv pip uninstall -q -p "$repo/.venv/bin/python" pytest-homeassistant-custom-component
         uv pip install -p "$repo/.venv/bin/python" -e "$repo[dev]"
     elif command -v python3.14 >/dev/null 2>&1; then
         python3.14 -m venv "$repo/.venv"
+        "$repo/.venv/bin/pip" uninstall -q -y pytest-homeassistant-custom-component
         "$repo/.venv/bin/pip" install -e "$repo[dev]"
     else
         echo "Needs uv (brew install uv) or python3.14 (brew install python@3.14)." >&2

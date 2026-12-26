@@ -217,28 +217,6 @@ class TestWrtManagerIntegration:
         # Detailed consolidation testing is in test_ssid_consolidation.py
 
 
-# NOTE: These async tests are disabled due to pytest-homeassistant-custom-component
-# fixture compatibility issues with the current setup. The async hass fixture
-# is being treated as an async_generator instead of being properly awaited.
-# This is a known issue with certain versions of pytest-asyncio vs
-# pytest-homeassistant-custom-component.
-# The functionality is tested in live integration tests.
-
-# @pytest.mark.asyncio
-# async def test_binary_sensor_entity_creation(
-#     hass: HomeAssistant, mock_coordinator_data
-# ):
-#     """Test that binary sensor entities are created correctly."""
-#     # [Test implementation commented out - see note above]
-
-# @pytest.mark.asyncio
-# async def test_sensor_entity_creation(
-#     hass: HomeAssistant, mock_coordinator_data
-# ):
-#     """Test that sensor entities are created correctly."""
-#     # [Test implementation commented out - see note above]
-
-
 def test_error_handling_coordinator_no_data():
     """Test entity setup handles coordinator with no data gracefully."""
     # Test basic error handling without creating actual entities

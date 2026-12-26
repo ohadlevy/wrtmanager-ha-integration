@@ -29,7 +29,7 @@ dev/env.sh logs | status | down | reset | update
 ```
 - Dashboard: http://localhost:8123/wrt-manager (sidebar "WrtManager"); login wrt / wrt-test-123
 - E2E: `dev/env.sh e2e` (= `HA_URL=http://127.0.0.1:8123 HA_TOKEN=$(cat dev/.state/token) .venv/bin/python -m pytest tests/e2e -v`)
-- `HA_VERSION=2026.10.4` pins HA (CI's unit-test version); `HA_PORT`, `COMPOSE_PROJECT_NAME` run a second copy
+- `HA_VERSION=2026.12.3` pins HA (CI's unit tests use the `pytest-homeassistant` version in `pyproject.toml`); `HA_PORT`, `COMPOSE_PROJECT_NAME` run a second copy
 - Mocks are `routers:18001..` (alias `mock-routers`) inside the compose network
 
 The Podman-based issue pipeline below (`sessions.sh`, `work-issue.sh`, `setup-worktree.sh`,

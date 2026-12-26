@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 from homeassistant.helpers import device_registry as dr
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.wrtmanager.const import DOMAIN
 from custom_components.wrtmanager.registry_helpers import get_device, via_device_kwargs
