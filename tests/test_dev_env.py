@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -437,3 +438,24 @@ def test_env_sh_upgrade_test_needs_fresh_state(tmp_path):
     )
     assert result.returncode == 1
     assert "dev/env.sh reset" in result.stderr
+
+
+def test_venv_removes_replaced_test_package_before_install(tmp_path):
+    """The old and new Home Assistant pytest plugins clash if both are installed."""
+    calls = tmp_path / "calls"
+    fake_uv = tmp_path / "uv"
+    fake_uv.write_text(f'#!/bin/sh\necho "$*" >> "{calls}"\n')
+    fake_uv.chmod(0o755)
+
+    subprocess.run(
+        ["bash", str(DEV_DIR / "env.sh"), "venv"],
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "COMPOSE": "docker compose"},
+        check=True,
+        capture_output=True,
+    )
+
+    create, uninstall, install = calls.read_text().splitlines()
+    assert create.startswith("venv ")
+    assert uninstall.startswith("pip uninstall ")
+    assert uninstall.endswith(" pytest-homeassistant-custom-component")
+    assert install.startswith("pip install ")

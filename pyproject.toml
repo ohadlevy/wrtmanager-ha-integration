@@ -27,7 +27,9 @@ dev = [
     "aioresponses>=0.7.4",
     # Pinned (Dependabot bumps it): it pins an exact homeassistant release,
     # so pip resolves quickly instead of backtracking through old releases.
-    "pytest-homeassistant-custom-component==0.13.375",
+    # The bluetooth extra pins the habluetooth version its fixtures patch;
+    # without it pip installs a newer, incompatible one and every test errors.
+    "pytest-homeassistant[bluetooth]==2026.12.3",
 
     # Code Quality
     "black>=23.0.0",
@@ -82,8 +84,12 @@ addopts = [
     "--strict-markers",
     "--strict-config",
     "-ra",
+    # Home Assistant aliases httpx when it is first imported, which fails if
+    # respx's pytest plugin has already imported httpx.
+    "-p", "no:respx",
 ]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 markers = [
     "unit: Unit tests",
     "integration: Integration tests",

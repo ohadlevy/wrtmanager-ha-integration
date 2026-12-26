@@ -8,7 +8,7 @@ the entity registry; setup removes it so it doesn't linger as unavailable.
 from unittest.mock import MagicMock
 
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.wrtmanager import sensor as sensor_platform
 from custom_components.wrtmanager.const import DOMAIN

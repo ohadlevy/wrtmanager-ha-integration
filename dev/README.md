@@ -40,7 +40,7 @@ Settings (environment variables):
 | Variable | Default | Use |
 |---|---|---|
 | `HA_PORT` | `8123` | Port on your machine (also `up --port`) |
-| `HA_VERSION` | `stable` | HA release to test, e.g. `2026.10.4` (what CI's unit tests use) or `beta` |
+| `HA_VERSION` | `stable` | HA release to test, e.g. `2026.12.3` or `beta`. CI's unit tests use the HA release matching `pytest-homeassistant` in `pyproject.toml` |
 | `HA_IMAGE` | `ghcr.io/home-assistant/home-assistant` | Or `homeassistant/home-assistant` (Docker Hub) |
 | `SCENARIO` | `scenarios/default.json` | Mock scenario, relative to `dev/` (also `up --scenario`) |
 | `ROUTER_USERNAME` / `ROUTER_PASSWORD` | `hass` / prompt | Credentials for `--real` |
